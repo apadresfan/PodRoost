@@ -65,10 +65,14 @@
       <div id="show-header" class="show-header"></div>
       <p id="show-status" class="status" role="status"></p>
       <div class="sort-row">
-        <label for="episode-sort">Sort episodes by release date</label>
-        <select id="episode-sort" aria-label="Sort episodes by release date">
-          <option value="newest" selected>Newest first</option>
-          <option value="oldest">Oldest first</option>
+        <label for="episode-sort">Sort episodes</label>
+        <select id="episode-sort" aria-label="Sort episodes">
+          <option value="date-newest" selected>Release date: newest first</option>
+          <option value="date-oldest">Release date: oldest first</option>
+          <option value="title-az">Title: A to Z</option>
+          <option value="title-za">Title: Z to A</option>
+          <option value="duration-shortest">Duration: shortest first</option>
+          <option value="duration-longest">Duration: longest first</option>
         </select>
         <button id="hide-listened-toggle" class="btn" type="button" aria-pressed="false">Hide listened</button>
       </div>

@@ -18,9 +18,23 @@ const defaultState = () => ({
   positions: {},     // episodeId -> seconds
   played: {},        // episodeId -> true
   speed: 1,
-  episodeSort: 'newest', // 'newest' | 'oldest' — episode list order by release date
+  episodeSort: 'date-newest', // see EPISODE_SORTS — episode list order
   hideListened: false,   // true hides listened episodes from the show episode list
 });
+
+const EPISODE_SORTS = [
+  'date-newest', 'date-oldest',
+  'title-az', 'title-za',
+  'duration-shortest', 'duration-longest',
+];
+
+/* Valid sort key for a stored/chosen value. Migrates the old release-date
+   keys ('newest'/'oldest') and falls back to newest-first for anything else. */
+function normalizeEpisodeSort(value) {
+  if (value === 'newest') return 'date-newest';
+  if (value === 'oldest') return 'date-oldest';
+  return EPISODE_SORTS.indexOf(value) >= 0 ? value : 'date-newest';
+}
 
 let state = loadState();
 let currentEpisode = null;
@@ -36,7 +50,7 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultState();
     const loaded = Object.assign(defaultState(), JSON.parse(raw));
-    if (loaded.episodeSort !== 'oldest') loaded.episodeSort = 'newest';
+    loaded.episodeSort = normalizeEpisodeSort(loaded.episodeSort);
     loaded.hideListened = !!loaded.hideListened;
     return loaded;
   } catch (e) {
@@ -333,20 +347,35 @@ function renderSearchResults(results) {
 
 const pendingShows = {};
 
-/* Episodes sorted by release date in the chosen order. Episodes with a
-   missing or unparseable date are kept, placed last in either order, and
-   equal dates keep their feed order. The input array is not mutated. */
+/* Episodes sorted in the chosen order (release date, title, or duration).
+   Episodes missing the value being sorted by (unparseable date, or no
+   duration) are kept, placed last in either direction; title sorting is
+   case-insensitive; ties keep their feed order. Input is not mutated. */
 function sortEpisodes(episodes) {
-  const oldestFirst = state.episodeSort === 'oldest';
+  const sort = normalizeEpisodeSort(state.episodeSort);
+  const keyOf = (ep) => {
+    if (sort === 'title-az' || sort === 'title-za') {
+      return String(ep.title == null ? '' : ep.title).toLowerCase();
+    }
+    if (sort === 'duration-shortest' || sort === 'duration-longest') {
+      const secs = Number(ep.durationSec);
+      return isFinite(secs) && secs > 0 ? secs : null;
+    }
+    const time = Date.parse(ep.date);
+    return isNaN(time) ? null : time;
+  };
+  const descending = sort === 'date-newest' || sort === 'title-za' ||
+    sort === 'duration-longest';
   return episodes
-    .map((ep, index) => ({ ep, index, time: Date.parse(ep.date) }))
+    .map((ep, index) => ({ ep, index, key: keyOf(ep) }))
     .sort((a, b) => {
-      const aBad = isNaN(a.time);
-      const bBad = isNaN(b.time);
-      if (aBad && bBad) return a.index - b.index;
-      if (aBad) return 1;
-      if (bBad) return -1;
-      if (a.time !== b.time) return oldestFirst ? a.time - b.time : b.time - a.time;
+      if (a.key === null && b.key === null) return a.index - b.index;
+      if (a.key === null) return 1;
+      if (b.key === null) return -1;
+      if (a.key !== b.key) {
+        const cmp = a.key < b.key ? -1 : 1;
+        return descending ? -cmp : cmp;
+      }
       return a.index - b.index;
     })
     .map((entry) => entry.ep);
@@ -941,11 +970,11 @@ function init() {
   });
   $('#show-back').addEventListener('click', () => showView('library'));
 
-  // Episode sort by release date (persisted in localStorage with the rest of state)
+  // Episode sort dropdown (persisted in localStorage with the rest of state)
   const sortSelect = $('#episode-sort');
   sortSelect.value = state.episodeSort;
   sortSelect.addEventListener('change', (event) => {
-    state.episodeSort = event.target.value === 'oldest' ? 'oldest' : 'newest';
+    state.episodeSort = normalizeEpisodeSort(event.target.value);
     saveState();
     refreshEpisodeLists();
   });

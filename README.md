@@ -15,8 +15,9 @@ browser. No build step, no dependencies, no account, no cloud AI.
   seconds, playback speed (0.75×–2×), sleep timer (including "end of
   episode"), Up Next queue with automatic next episode, resume position per
   episode, mark episodes listened/unlistened from the episode list or
-  the player, sort episodes by release date (newest or oldest first), and
-  hide listened episodes with a toggle that shows how many are hidden.
+  the player, sort episodes from a dropdown (release date newest/oldest,
+  title A–Z/Z–A, or duration shortest/longest), and hide listened
+  episodes with a toggle that shows how many are hidden.
 - **Lock-screen controls** — Media Session API metadata (album: PodRoost)
   with play/pause, skip and next handlers where the browser supports them.
 - **AI Notes** — one tap builds a summary, key points, and people/places and
