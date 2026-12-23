@@ -14,7 +14,8 @@ browser. No build step, no dependencies, no account, no cloud AI.
 - **Player** — play/pause, seek bar, skip back 15 seconds / forward 30
   seconds, playback speed (0.75×–2×), sleep timer (including "end of
   episode"), Up Next queue with automatic next episode, resume position per
-  episode, and mark played.
+  episode, and mark episodes listened/unlistened from the episode list or
+  the player.
 - **Lock-screen controls** — Media Session API metadata (album: PodRoost)
   with play/pause, skip and next handlers where the browser supports them.
 - **AI Notes** — one tap builds a summary, key points, and people/places and

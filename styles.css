@@ -147,6 +147,7 @@ main {
 .item-meta { color: var(--text-dim); font-size: 13px; margin-top: 4px; }
 .is-played .item-title { color: var(--text-dim); }
 .played-tag { color: var(--accent); font-weight: 600; }
+.btn-listened { color: var(--accent); border-color: var(--accent); font-weight: 600; }
 
 .item-actions { display: flex; flex-direction: column; gap: 8px; flex: none; }
 

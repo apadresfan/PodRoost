@@ -398,7 +398,7 @@ function episodeMeta(ep) {
   if (ep.durationSec) bits.push(fmtDuration(ep.durationSec));
   const pos = state.positions[ep.id];
   if (pos && pos > 5 && !state.played[ep.id]) bits.push('Resume at ' + fmtTime(pos));
-  if (state.played[ep.id]) bits.push('<span class="played-tag">Played ✓</span>');
+  if (state.played[ep.id]) bits.push('<span class="played-tag">✓ Listened</span>');
   return bits.join(' · ');
 }
 
@@ -413,8 +413,10 @@ function episodeListItem(ep) {
     '<div class="item-actions">' +
       '<button class="btn btn-primary" data-play="' + ep.id + '">▶ Play</button>' +
       '<button class="btn" data-queue="' + ep.id + '">+ Queue</button>' +
-      '<button class="btn" data-toggle-played="' + ep.id + '">' +
-        (state.played[ep.id] ? 'Mark unplayed' : 'Mark played') + '</button>' +
+      '<button class="btn' + (state.played[ep.id] ? ' btn-listened' : '') +
+        '" data-toggle-played="' + ep.id + '" aria-pressed="' + !!state.played[ep.id] + '"' +
+        (state.played[ep.id] ? ' title="Tap to mark unlistened"' : '') + '>' +
+        (state.played[ep.id] ? '✓ Listened' : 'Mark listened') + '</button>' +
     '</div>' +
   '</li>';
 }
@@ -442,6 +444,7 @@ function bindEpisodeButtons(container, episodes) {
 
 /* Re-render lists that show played/resume state, without refetching feeds. */
 function refreshEpisodeLists() {
+  updateListenedButton();
   if (currentShow && !$('#view-show').hidden) {
     const cached = episodeCache[currentShow.feedUrl];
     if (cached) renderEpisodeList(cached.episodes);
@@ -539,6 +542,7 @@ function updatePlayerUI() {
     ? sanitizeHtml(ep.description)
     : '<p>No description provided.</p>';
   updatePlayButtons();
+  updateListenedButton();
   updateSeekUI();
 }
 
@@ -594,6 +598,32 @@ function markCurrentPlayed() {
   delete state.positions[currentEpisode.id];
   saveState();
   refreshEpisodeLists();
+}
+
+/* Keep the player's listened button showing the current episode's state:
+   "Mark listened" when unlistened, "✓ Listened" when listened. */
+function updateListenedButton() {
+  const btn = $('#btn-mark-played');
+  if (!btn) return;
+  const listened = !!(currentEpisode && state.played[currentEpisode.id]);
+  btn.textContent = listened ? '✓ Listened' : 'Mark listened';
+  btn.classList.toggle('btn-listened', listened);
+  btn.setAttribute('aria-pressed', String(listened));
+  if (listened) btn.title = 'Tap to mark unlistened'; else btn.removeAttribute('title');
+}
+
+/* Toggle listened for the episode in the player, without touching playback.
+   Returns the new state, or null when no episode is loaded. */
+function toggleCurrentListened() {
+  if (!currentEpisode) return null;
+  if (state.played[currentEpisode.id]) {
+    delete state.played[currentEpisode.id];
+    saveState();
+    refreshEpisodeLists();
+    return false;
+  }
+  markCurrentPlayed();
+  return true;
 }
 
 function updateMediaSession() {
@@ -922,8 +952,12 @@ function init() {
   $('#player-close').addEventListener('click', () => { $('#player-sheet').hidden = true; });
   $('#btn-notes').addEventListener('click', generateNotes);
   $('#btn-mark-played').addEventListener('click', () => {
-    markCurrentPlayed();
-    setStatus($('#player-status'), 'Marked as played ✓');
+    const listened = toggleCurrentListened();
+    if (listened === null) {
+      setStatus($('#player-status'), 'Play an episode first, then mark it listened.');
+    } else {
+      setStatus($('#player-status'), listened ? 'Marked as listened ✓' : 'Marked as unlistened.');
+    }
   });
   $('#btn-queue-current').addEventListener('click', (event) => {
     if (currentEpisode) {
