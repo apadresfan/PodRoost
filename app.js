@@ -19,6 +19,7 @@ const defaultState = () => ({
   played: {},        // episodeId -> true
   speed: 1,
   episodeSort: 'newest', // 'newest' | 'oldest' — episode list order by release date
+  hideListened: false,   // true hides listened episodes from the show episode list
 });
 
 let state = loadState();
@@ -36,6 +37,7 @@ function loadState() {
     if (!raw) return defaultState();
     const loaded = Object.assign(defaultState(), JSON.parse(raw));
     if (loaded.episodeSort !== 'oldest') loaded.episodeSort = 'newest';
+    loaded.hideListened = !!loaded.hideListened;
     return loaded;
   } catch (e) {
     return defaultState();
@@ -350,11 +352,46 @@ function sortEpisodes(episodes) {
     .map((entry) => entry.ep);
 }
 
+/* Episodes to show: listened ones dropped when "Hide listened" is on.
+   The input array is not mutated. */
+function filterListened(episodes) {
+  if (!state.hideListened) return episodes.slice();
+  return episodes.filter((ep) => !state.played[ep.id]);
+}
+
+function listenedCount(episodes) {
+  return episodes.filter((ep) => state.played[ep.id]).length;
+}
+
+/* Keep the toggle showing its state: "Hide listened" when off,
+   "Show listened (N)" with the hidden count when on. */
+function updateHideListenedButton(hiddenCount) {
+  const btn = $('#hide-listened-toggle');
+  if (!btn) return;
+  btn.textContent = state.hideListened
+    ? 'Show listened (' + (hiddenCount || 0) + ')'
+    : 'Hide listened';
+  btn.setAttribute('aria-pressed', String(!!state.hideListened));
+  btn.classList.toggle('btn-listened', !!state.hideListened);
+}
+
 function renderEpisodeList(episodes) {
-  const sorted = sortEpisodes(episodes);
+  const visible = sortEpisodes(filterListened(episodes));
+  const hidden = state.hideListened ? listenedCount(episodes) : 0;
+  updateHideListenedButton(hidden);
   const list = $('#episode-list');
-  list.innerHTML = sorted.map(episodeListItem).join('');
-  bindEpisodeButtons(list, sorted);
+  list.innerHTML = visible.map(episodeListItem).join('');
+  bindEpisodeButtons(list, visible);
+  const empty = $('#episode-empty');
+  const allHidden = episodes.length > 0 && visible.length === 0 && state.hideListened;
+  empty.hidden = !allHidden;
+  if (allHidden) {
+    $('#episode-empty-text').textContent =
+      'All ' + episodes.length + (episodes.length === 1 ? ' episode' : ' episodes') +
+      ' here ' + (episodes.length === 1 ? 'is' : 'are') +
+      ' marked listened, and listened episodes are hidden.';
+    $('#episode-empty-show').textContent = 'Show listened (' + hidden + ')';
+  }
 }
 
 async function openShow(feedUrl) {
@@ -363,6 +400,7 @@ async function openShow(feedUrl) {
   const header = $('#show-header');
   const list = $('#episode-list');
   list.innerHTML = '';
+  $('#episode-empty').hidden = true;
   const known = pendingShows[feedUrl] ||
     state.subscriptions.find((s) => s.feedUrl === feedUrl) || { title: 'Loading…', author: '', artwork: '' };
   renderShowHeader(known, feedUrl);
@@ -911,6 +949,21 @@ function init() {
     saveState();
     refreshEpisodeLists();
   });
+
+  // Hide/show listened episodes (persisted; composes with the sort above).
+  // Marking an episode listened re-renders the list, so with hide on it
+  // leaves the view right away.
+  updateHideListenedButton(0);
+  const setHideListened = (hide) => {
+    state.hideListened = hide;
+    saveState();
+    refreshEpisodeLists();
+    if (!currentShow) updateHideListenedButton(0);
+  };
+  $('#hide-listened-toggle').addEventListener('click', () => {
+    setHideListened(!state.hideListened);
+  });
+  $('#episode-empty-show').addEventListener('click', () => setHideListened(false));
 
   // Search
   $('#search-form').addEventListener('submit', (event) => {

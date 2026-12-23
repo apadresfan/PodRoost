@@ -70,8 +70,13 @@
           <option value="newest" selected>Newest first</option>
           <option value="oldest">Oldest first</option>
         </select>
+        <button id="hide-listened-toggle" class="btn" type="button" aria-pressed="false">Hide listened</button>
       </div>
       <ul id="episode-list" class="episode-list"></ul>
+      <div id="episode-empty" class="empty-state" hidden>
+        <p id="episode-empty-text">All episodes here are marked listened, and listened episodes are hidden.</p>
+        <button id="episode-empty-show" class="btn" type="button">Show listened</button>
+      </div>
     </section>
 
     <section id="view-queue" class="view" hidden>
