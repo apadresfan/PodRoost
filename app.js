@@ -478,7 +478,7 @@ function episodeListItem(ep) {
       (ep.description ? '<p class="item-desc">' + esc(stripHtml(ep.description)) + '</p>' : '') +
     '</div>' +
     '<div class="item-actions">' +
-      '<button class="btn btn-primary" data-play="' + ep.id + '">▶ Play</button>' +
+      '<button class="btn" data-play="' + ep.id + '" aria-label="Play episode" title="Play">▶</button>' +
       '<button class="btn" data-queue="' + ep.id + '">+ Queue</button>' +
       '<button class="btn' + (state.played[ep.id] ? ' btn-listened' : '') +
         '" data-toggle-played="' + ep.id + '" aria-pressed="' + !!state.played[ep.id] + '"' +
@@ -534,7 +534,7 @@ function renderQueue() {
         '<p class="item-meta">' + episodeMeta(ep) + '</p>' +
       '</div>' +
       '<div class="item-actions">' +
-        '<button class="btn btn-primary" data-play="' + ep.id + '">▶ Play</button>' +
+        '<button class="btn" data-play="' + ep.id + '" aria-label="Play episode" title="Play">▶</button>' +
         '<button class="btn" data-remove-queue="' + ep.id + '">Remove</button>' +
       '</div>' +
     '</li>'
@@ -875,15 +875,15 @@ async function generateNotes() {
   source.textContent = 'Source: ' + sourceLabel + ' · ' + notes.wordCount.toLocaleString() +
     ' words read on-device · no cloud AI';
   body.innerHTML =
-    '<h4>Summary</h4><p>' + esc(notes.summary.join(' ')) + '</p>' +
-    '<h4>Key points</h4><ul>' + notes.keyPoints.map((p) => '<li>' + esc(p) + '</li>').join('') + '</ul>' +
+    '<section class="notes-block summary"><h4>Summary</h4><p>' + esc(notes.summary.join(' ')) + '</p></section>' +
+    '<section class="notes-block key-points"><h4>Key points</h4><ul>' + notes.keyPoints.map((p) => '<li>' + esc(p) + '</li>').join('') + '</ul></section>' +
     (notes.mentions.length
-      ? '<h4>People &amp; places mentioned</h4><ul class="mentions">' +
-        notes.mentions.map((m) => '<li>' + esc(m) + '</li>').join('') + '</ul>'
+      ? '<section class="notes-block mentions-block"><h4>People &amp; places mentioned</h4><ul class="mentions">' +
+        notes.mentions.map((m) => '<li>' + esc(m) + '</li>').join('') + '</ul></section>'
       : '') +
     (notes.topics.length
-      ? '<h4>Topics</h4><ul class="mentions">' +
-        notes.topics.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>'
+      ? '<section class="notes-block topics-block"><h4>Topics</h4><ul class="mentions">' +
+        notes.topics.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul></section>'
       : '');
 }
 

@@ -5,6 +5,11 @@
 PodRoost is a simple, installable podcast player that runs entirely in the
 browser. No build step, no dependencies, no account, no cloud AI.
 
+**Design: Primary Blocks** — a minimalist elementary-classroom scheme: white
+background, black text, 2px black borders, rounded blocks, and bold
+contrasting primary colors (red header, blue player bar, yellow and green
+accents, rotating light blue/yellow/green episode blocks).
+
 ## Features
 
 - **Find shows** — search podcasts by name (iTunes Search API), or paste an
@@ -46,7 +51,7 @@ offline shell.
 | File | What it is |
 | --- | --- |
 | `index.html` | Page structure |
-| `styles.css` | Mobile-first, dark-friendly styling |
+| `styles.css` | Mobile-first Primary Blocks styling (classroom primary colors) |
 | `app.js` | Search, RSS parsing, player, queue, AI Notes |
 | `manifest.webmanifest` | PWA manifest (name/short name: PodRoost) |
 | `sw.js` | Service worker — caches the app shell only |
