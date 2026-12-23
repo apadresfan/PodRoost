@@ -1,0 +1,66 @@
+# PodRoost
+
+**A home for your podcasts, with AI notes.**
+
+PodRoost is a simple, installable podcast player that runs entirely in the
+browser. No build step, no dependencies, no account, no cloud AI.
+
+## Features
+
+- **Find shows** — search podcasts by name (iTunes Search API), or paste an
+  RSS feed URL to open it directly.
+- **Subscribe** — your library of shows, with episode lists showing artwork,
+  dates, durations and descriptions.
+- **Player** — play/pause, seek bar, skip back 15 seconds / forward 30
+  seconds, playback speed (0.75×–2×), sleep timer (including "end of
+  episode"), Up Next queue with automatic next episode, resume position per
+  episode, and mark played.
+- **Lock-screen controls** — Media Session API metadata (album: PodRoost)
+  with play/pause, skip and next handlers where the browser supports them.
+- **AI Notes** — one tap builds a summary, key points, and people/places and
+  topics mentioned, extracted on-device from the publisher transcript when
+  the feed provides one (`podcast:transcript`), otherwise from the episode
+  description. The source is always labeled. No cloud AI, no API key.
+- **Installable PWA** — web app manifest, theme color, SVG icon, and a
+  service worker that caches the app shell for offline opening. An
+  Add to Home Screen card explains the iPhone steps.
+
+## Run it locally
+
+Any static file server works. From this folder:
+
+```sh
+python3 -m http.server 8000
+```
+
+Then open <http://localhost:8000> in a browser. Serving over `http://localhost`
+(or HTTPS) is needed for the service worker and install prompt; opening
+`index.html` as a `file://` page still plays podcasts, but without the
+offline shell.
+
+## Files
+
+| File | What it is |
+| --- | --- |
+| `index.html` | Page structure |
+| `styles.css` | Mobile-first, dark-friendly styling |
+| `app.js` | Search, RSS parsing, player, queue, AI Notes |
+| `manifest.webmanifest` | PWA manifest (name/short name: PodRoost) |
+| `sw.js` | Service worker — caches the app shell only |
+| `icon.svg` | App icon (barn owl on its roost) |
+
+## Honest notes
+
+- **Your library lives on each device.** Subscriptions, queue, playback
+  positions and played state are stored in the browser's `localStorage`.
+  They do not sync between phone and computer, and clearing site data
+  clears the library.
+- **RSS loads through a proxy fallback.** Browsers block most podcast feeds
+  with CORS, so PodRoost tries the feed directly, then public CORS proxies
+  (`api.allorigins.win`, `corsproxy.io`). Most feeds load, but some may fail,
+  and the proxies are third-party services outside PodRoost's control.
+- **AI Notes are basic and extractive.** They pick the most representative
+  sentences from the transcript or description on your device. They are not
+  a cloud AI summary and cannot answer questions about an episode.
+- **Audio streams from the publisher.** Episodes play from the feed's own
+  audio URL; there are no offline downloads.

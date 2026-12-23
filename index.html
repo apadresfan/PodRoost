@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PodRoost — A home for your podcasts, with AI notes</title>
+  <meta name="description" content="PodRoost is a simple podcast player with on-device AI notes. A home for your podcasts, with AI notes.">
+  <meta name="theme-color" content="#1c1410">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="PodRoost">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <img class="logo" src="icon.svg" alt="" width="44" height="44">
+    <div class="header-text">
+      <h1>PodRoost</h1>
+      <p class="tagline">A home for your podcasts, with AI notes</p>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Install card -->
+    <section id="install-card" class="card install-card" hidden>
+      <div class="install-text">
+        <h2>Install PodRoost</h2>
+        <p id="install-status">Add PodRoost to your Home Screen and it gets its own icon, like an app.</p>
+        <ol class="install-steps">
+          <li>Tap the <strong>Share</strong> button in Safari</li>
+          <li>Tap <strong>Add to Home Screen</strong></li>
+          <li>Tap <strong>Add</strong> — PodRoost gets its own icon</li>
+        </ol>
+      </div>
+      <button id="install-dismiss" class="btn btn-ghost" type="button">Not now</button>
+    </section>
+
+    <!-- Views -->
+    <section id="view-library" class="view">
+      <h2 class="view-title">My Shows</h2>
+      <div id="library-empty" class="empty-state">
+        <p>Your roost is empty. Search for a show to get started:</p>
+        <div class="chips" id="suggestion-chips"></div>
+      </div>
+      <ul id="library-list" class="show-list"></ul>
+    </section>
+
+    <section id="view-search" class="view" hidden>
+      <h2 class="view-title">Find a show</h2>
+      <form id="search-form" class="search-form">
+        <input id="search-input" type="search" inputmode="search" autocomplete="off"
+               placeholder="Search podcasts by name, or paste an RSS feed URL"
+               aria-label="Search podcasts by name, or paste an RSS feed URL">
+        <button class="btn btn-primary" type="submit">Search</button>
+      </form>
+      <p id="search-status" class="status" role="status"></p>
+      <ul id="search-results" class="show-list"></ul>
+    </section>
+
+    <section id="view-show" class="view" hidden>
+      <button id="show-back" class="btn btn-ghost" type="button">&larr; Back</button>
+      <div id="show-header" class="show-header"></div>
+      <p id="show-status" class="status" role="status"></p>
+      <ul id="episode-list" class="episode-list"></ul>
+    </section>
+
+    <section id="view-queue" class="view" hidden>
+      <h2 class="view-title">Up Next</h2>
+      <p id="queue-empty" class="empty-state">Nothing queued. Add episodes with the <strong>+ Queue</strong> button and they’ll wait for you here.</p>
+      <ul id="queue-list" class="episode-list"></ul>
+    </section>
+  </main>
+
+  <!-- Bottom navigation -->
+  <nav class="tab-bar" aria-label="Main">
+    <button type="button" class="tab is-active" data-view="library">My Shows</button>
+    <button type="button" class="tab" data-view="search">Search</button>
+    <button type="button" class="tab" data-view="queue">Up Next <span id="queue-count" class="badge" hidden>0</span></button>
+  </nav>
+
+  <!-- Mini player -->
+  <div id="mini-player" class="mini-player" hidden>
+    <img id="mini-artwork" class="mini-artwork" alt="">
+    <button id="mini-expand" class="mini-text" type="button">
+      <span id="mini-title" class="mini-title"></span>
+      <span id="mini-show" class="mini-show"></span>
+    </button>
+    <button id="mini-play" class="btn btn-round" type="button" aria-label="Play or pause">▶</button>
+    <button id="mini-next" class="btn btn-round" type="button" aria-label="Next episode">⏭</button>
+  </div>
+
+  <!-- Full player sheet -->
+  <div id="player-sheet" class="player-sheet" hidden role="dialog" aria-label="Now playing">
+    <div class="sheet-inner">
+      <button id="player-close" class="btn btn-ghost" type="button">&darr; Close</button>
+      <img id="player-artwork" class="player-artwork" alt="">
+      <h2 id="player-title" class="player-title"></h2>
+      <p id="player-show" class="player-show"></p>
+
+      <div class="seek-row">
+        <span id="time-current" class="time">0:00</span>
+        <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
+        <span id="time-total" class="time">0:00</span>
+      </div>
+
+      <div class="controls">
+        <button id="btn-back" class="btn btn-round btn-large" type="button" aria-label="Skip back 15 seconds">−15</button>
+        <button id="btn-play" class="btn btn-round btn-play" type="button" aria-label="Play or pause">▶</button>
+        <button id="btn-forward" class="btn btn-round btn-large" type="button" aria-label="Skip forward 30 seconds">+30</button>
+        <button id="btn-next" class="btn btn-round btn-large" type="button" aria-label="Next episode">⏭</button>
+      </div>
+
+      <div class="player-options">
+        <label>
+          Speed
+          <select id="speed-select" aria-label="Playback speed">
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="1.75">1.75×</option>
+            <option value="2">2×</option>
+          </select>
+        </label>
+        <label>
+          Sleep timer
+          <select id="sleep-select" aria-label="Sleep timer">
+            <option value="0" selected>Off</option>
+            <option value="5">5 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="30">30 minutes</option>
+            <option value="60">60 minutes</option>
+            <option value="-1">End of episode</option>
+          </select>
+        </label>
+      </div>
+      <p id="sleep-status" class="status" role="status"></p>
+      <p id="player-status" class="status" role="status"></p>
+
+      <div class="player-actions">
+        <button id="btn-notes" class="btn btn-primary" type="button">✨ AI Notes</button>
+        <button id="btn-mark-played" class="btn" type="button">Mark played</button>
+        <button id="btn-queue-current" class="btn" type="button">+ Queue</button>
+      </div>
+
+      <section id="notes-panel" class="notes-panel" hidden>
+        <h3>AI Notes</h3>
+        <p id="notes-source" class="notes-source"></p>
+        <div id="notes-body"></div>
+      </section>
+
+      <section class="player-description">
+        <h3>About this episode</h3>
+        <div id="player-description"></div>
+      </section>
+    </div>
+  </div>
+
+  <audio id="audio" preload="metadata"></audio>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PodRoost">
+  <!-- PodRoost: a barn owl at rest on its roost, amber on deep brown. -->
+  <rect width="512" height="512" rx="112" fill="#1c1410"/>
+  <circle cx="256" cy="238" r="168" fill="#2a1e16"/>
+  <!-- Owl body -->
+  <ellipse cx="256" cy="278" rx="104" ry="118" fill="#8a5a1d"/>
+  <ellipse cx="256" cy="306" rx="72" ry="86" fill="#e8d5ae"/>
+  <!-- Wings -->
+  <path d="M158 226 q-34 84 14 150 q30-74 8-150 z" fill="#6e4514"/>
+  <path d="M354 226 q34 84 -14 150 q-30-74 -8-150 z" fill="#6e4514"/>
+  <!-- Heart-shaped barn-owl face -->
+  <path d="M256 322 C196 272 176 222 184 176 C190 138 222 118 256 140 C290 118 322 138 328 176 C336 222 316 272 256 322 Z"
+        fill="#f5ead9" stroke="#c98f3a" stroke-width="10"/>
+  <!-- Eyes -->
+  <circle cx="222" cy="202" r="17" fill="#241708"/>
+  <circle cx="290" cy="202" r="17" fill="#241708"/>
+  <circle cx="228" cy="196" r="5" fill="#f5ead9"/>
+  <circle cx="296" cy="196" r="5" fill="#f5ead9"/>
+  <!-- Beak -->
+  <path d="M244 232 L268 232 L256 256 Z" fill="#e8a33d"/>
+  <!-- Speckles -->
+  <circle cx="226" cy="322" r="6" fill="#c98f3a"/>
+  <circle cx="262" cy="348" r="6" fill="#c98f3a"/>
+  <circle cx="292" cy="318" r="6" fill="#c98f3a"/>
+  <circle cx="240" cy="376" r="5" fill="#c98f3a"/>
+  <circle cx="282" cy="374" r="5" fill="#c98f3a"/>
+  <!-- The roost -->
+  <path d="M96 424 Q256 398 416 424" fill="none" stroke="#e8a33d" stroke-width="20" stroke-linecap="round"/>
+  <path d="M196 414 l-6 26 M316 414 l6 26" stroke="#e8a33d" stroke-width="14" stroke-linecap="round"/>
+</svg>
