@@ -199,6 +199,25 @@ main {
 .show-header h2 { margin: 0 0 4px; font-size: 24px; overflow-wrap: anywhere; }
 .show-header p { margin: 0; color: var(--text-dim); }
 
+.sort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 4px 4px;
+  color: var(--text-dim);
+  font-size: 15px;
+}
+
+.sort-row select {
+  background: var(--bg-raised);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 16px; /* 16px stops iOS zooming on focus */
+}
+
 /* Bottom tab bar */
 .tab-bar {
   position: fixed;

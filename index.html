@@ -64,6 +64,13 @@
       <button id="show-back" class="btn btn-ghost" type="button">&larr; Back</button>
       <div id="show-header" class="show-header"></div>
       <p id="show-status" class="status" role="status"></p>
+      <div class="sort-row">
+        <label for="episode-sort">Sort episodes by release date</label>
+        <select id="episode-sort" aria-label="Sort episodes by release date">
+          <option value="newest" selected>Newest first</option>
+          <option value="oldest">Oldest first</option>
+        </select>
+      </div>
       <ul id="episode-list" class="episode-list"></ul>
     </section>
 

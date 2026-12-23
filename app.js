@@ -18,6 +18,7 @@ const defaultState = () => ({
   positions: {},     // episodeId -> seconds
   played: {},        // episodeId -> true
   speed: 1,
+  episodeSort: 'newest', // 'newest' | 'oldest' — episode list order by release date
 });
 
 let state = loadState();
@@ -33,7 +34,9 @@ function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultState();
-    return Object.assign(defaultState(), JSON.parse(raw));
+    const loaded = Object.assign(defaultState(), JSON.parse(raw));
+    if (loaded.episodeSort !== 'oldest') loaded.episodeSort = 'newest';
+    return loaded;
   } catch (e) {
     return defaultState();
   }
@@ -328,6 +331,32 @@ function renderSearchResults(results) {
 
 const pendingShows = {};
 
+/* Episodes sorted by release date in the chosen order. Episodes with a
+   missing or unparseable date are kept, placed last in either order, and
+   equal dates keep their feed order. The input array is not mutated. */
+function sortEpisodes(episodes) {
+  const oldestFirst = state.episodeSort === 'oldest';
+  return episodes
+    .map((ep, index) => ({ ep, index, time: Date.parse(ep.date) }))
+    .sort((a, b) => {
+      const aBad = isNaN(a.time);
+      const bBad = isNaN(b.time);
+      if (aBad && bBad) return a.index - b.index;
+      if (aBad) return 1;
+      if (bBad) return -1;
+      if (a.time !== b.time) return oldestFirst ? a.time - b.time : b.time - a.time;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.ep);
+}
+
+function renderEpisodeList(episodes) {
+  const sorted = sortEpisodes(episodes);
+  const list = $('#episode-list');
+  list.innerHTML = sorted.map(episodeListItem).join('');
+  bindEpisodeButtons(list, sorted);
+}
+
 async function openShow(feedUrl) {
   showView('show');
   const status = $('#show-status');
@@ -344,8 +373,7 @@ async function openShow(feedUrl) {
     pendingShows[feedUrl] = show;
     renderShowHeader(show, feedUrl);
     setStatus(status, episodes.length ? '' : 'No playable episodes found in this feed.');
-    list.innerHTML = episodes.map(episodeListItem).join('');
-    bindEpisodeButtons(list, episodes);
+    renderEpisodeList(episodes);
   } catch (e) {
     setStatus(status, 'Could not load this feed. Some feeds block browser access, even through the proxy fallback. (' + e.message + ')', true);
   }
@@ -416,11 +444,7 @@ function bindEpisodeButtons(container, episodes) {
 function refreshEpisodeLists() {
   if (currentShow && !$('#view-show').hidden) {
     const cached = episodeCache[currentShow.feedUrl];
-    if (cached) {
-      const list = $('#episode-list');
-      list.innerHTML = cached.episodes.map(episodeListItem).join('');
-      bindEpisodeButtons(list, cached.episodes);
-    }
+    if (cached) renderEpisodeList(cached.episodes);
   }
   renderQueue();
 }
@@ -848,6 +872,15 @@ function init() {
     tab.addEventListener('click', () => showView(tab.dataset.view));
   });
   $('#show-back').addEventListener('click', () => showView('library'));
+
+  // Episode sort by release date (persisted in localStorage with the rest of state)
+  const sortSelect = $('#episode-sort');
+  sortSelect.value = state.episodeSort;
+  sortSelect.addEventListener('change', (event) => {
+    state.episodeSort = event.target.value === 'oldest' ? 'oldest' : 'newest';
+    saveState();
+    refreshEpisodeLists();
+  });
 
   // Search
   $('#search-form').addEventListener('submit', (event) => {
