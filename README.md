@@ -67,3 +67,5 @@ offline shell.
   a cloud AI summary and cannot answer questions about an episode.
 - **Audio streams from the publisher.** Episodes play from the feed's own
   audio URL; there are no offline downloads.
+
+Live site (GitHub Pages): https://apadresfan.github.io/PodRoost/
