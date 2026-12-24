@@ -33,7 +33,10 @@ accents, rotating light blue/yellow/green episode blocks).
   description. The source is always labeled. No cloud AI, no API key.
 - **Installable PWA** — web app manifest, theme color, app icons, and a
   service worker that caches the app shell for offline opening. An
-  Add to Home Screen card explains the iPhone steps. Because iOS Safari
+  Add to Home Screen card explains the iPhone steps; its × / "Got it —
+  hide this" dismissal is remembered on the device (a small "Install
+  PodRoost" footer link brings the card back), and it never shows when
+  running installed. Because iOS Safari
   ignores SVG apple-touch-icons, the home-screen icon is a real PNG file
   (`icon-180.png`, referenced from `index.html`); the manifest lists
   `icon-192.png` and `icon-512.png` (any + maskable) alongside the SVG.

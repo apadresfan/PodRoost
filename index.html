@@ -26,6 +26,7 @@
   <main id="main">
     <!-- Install card -->
     <section id="install-card" class="card install-card" hidden>
+      <button id="install-close" class="install-close" type="button" aria-label="Hide install directions">&times;</button>
       <div class="install-text">
         <h2>Install PodRoost</h2>
         <p id="install-status">Add PodRoost to your Home Screen and it gets its own icon, like an app.</p>
@@ -34,8 +35,8 @@
           <li>Tap <strong>Add to Home Screen</strong></li>
           <li>Tap <strong>Add</strong> — PodRoost gets its own icon</li>
         </ol>
+        <button id="install-dismiss" class="btn install-dismiss" type="button">Got it — hide this</button>
       </div>
-      <button id="install-dismiss" class="btn btn-ghost" type="button">Not now</button>
     </section>
 
     <!-- Views -->
@@ -88,6 +89,10 @@
       <p id="queue-empty" class="empty-state">Nothing queued. Add episodes with the <strong>+ Queue</strong> button and they’ll wait for you here.</p>
       <ul id="queue-list" class="episode-list"></ul>
     </section>
+
+    <footer class="app-footer">
+      <button id="install-reopen" class="footer-link" type="button" hidden>Install PodRoost</button>
+    </footer>
   </main>
 
   <!-- Bottom navigation -->

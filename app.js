@@ -928,14 +928,42 @@ async function handleSearch(query) {
 
 function setupInstallCard() {
   const card = $('#install-card');
+  const reopen = $('#install-reopen');
   const standalone = window.matchMedia('(display-mode: standalone)').matches ||
     window.navigator.standalone === true;
-  if (standalone || localStorage.getItem(INSTALL_DISMISSED_KEY)) return;
-  card.hidden = false;
-  $('#install-dismiss').addEventListener('click', () => {
+  // Already installed: the directions never show, and no way-back link either.
+  if (standalone) {
     card.hidden = true;
+    reopen.hidden = true;
+    return;
+  }
+
+  const isDismissed = () => {
+    try { return !!localStorage.getItem(INSTALL_DISMISSED_KEY); } catch (e) { return false; }
+  };
+  const showCard = () => {
+    card.hidden = false;
+    reopen.hidden = true;
+  };
+  const hideCard = () => {
+    card.hidden = true;
+    reopen.hidden = false;
+  };
+  const dismiss = () => {
     try { localStorage.setItem(INSTALL_DISMISSED_KEY, '1'); } catch (e) { /* ignore */ }
+    hideCard();
+  };
+
+  $('#install-dismiss').addEventListener('click', dismiss);
+  $('#install-close').addEventListener('click', dismiss);
+  reopen.addEventListener('click', () => {
+    try { localStorage.removeItem(INSTALL_DISMISSED_KEY); } catch (e) { /* ignore */ }
+    showCard();
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
+
+  if (isDismissed()) hideCard();
+  else showCard();
 }
 
 function registerServiceWorker() {

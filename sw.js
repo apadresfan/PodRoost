@@ -3,7 +3,7 @@
 /* PodRoost service worker — caches the app shell so PodRoost opens offline.
    Podcast audio, feeds and artwork always come from the network. */
 
-const CACHE_NAME = 'podroost-shell-v6';
+const CACHE_NAME = 'podroost-shell-v7';
 const SHELL_FILES = [
   '.',
   'index.html',
