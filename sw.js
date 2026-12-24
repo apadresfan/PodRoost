@@ -3,7 +3,7 @@
 /* PodRoost service worker — caches the app shell so PodRoost opens offline.
    Podcast audio, feeds and artwork always come from the network. */
 
-const CACHE_NAME = 'podroost-shell-v5';
+const CACHE_NAME = 'podroost-shell-v6';
 const SHELL_FILES = [
   '.',
   'index.html',
@@ -11,6 +11,9 @@ const SHELL_FILES = [
   'app.js',
   'manifest.webmanifest',
   'icon.svg',
+  'icon-180.png',
+  'icon-192.png',
+  'icon-512.png',
 ];
 
 self.addEventListener('install', (event) => {

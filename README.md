@@ -31,12 +31,12 @@ accents, rotating light blue/yellow/green episode blocks).
   topics mentioned, extracted on-device from the publisher transcript when
   the feed provides one (`podcast:transcript`), otherwise from the episode
   description. The source is always labeled. No cloud AI, no API key.
-- **Installable PWA** — web app manifest, theme color, SVG icon, and a
+- **Installable PWA** — web app manifest, theme color, app icons, and a
   service worker that caches the app shell for offline opening. An
   Add to Home Screen card explains the iPhone steps. Because iOS Safari
-  ignores SVG apple-touch-icons, `index.html` embeds a 180×180 PNG of the
-  icon as a base64 data URI for the home-screen icon (no binary file to
-  host); the manifest keeps the SVG icon.
+  ignores SVG apple-touch-icons, the home-screen icon is a real PNG file
+  (`icon-180.png`, referenced from `index.html`); the manifest lists
+  `icon-192.png` and `icon-512.png` (any + maskable) alongside the SVG.
 
 ## Run it locally
 
@@ -61,6 +61,7 @@ offline shell.
 | `manifest.webmanifest` | PWA manifest (name/short name: PodRoost) |
 | `sw.js` | Service worker — caches the app shell only |
 | `icon.svg` | App icon (Echo the Owl — red owl on a branch, Classroom Navy) |
+| `icon-180.png` / `icon-192.png` / `icon-512.png` | PNG app icons (iOS home screen + manifest) |
 
 ## Honest notes
 
