@@ -1,9 +1,11 @@
 'use strict';
 
 /* PodRoost service worker — caches the app shell so PodRoost opens offline.
-   Podcast audio, feeds and artwork always come from the network. */
+   Podcast audio, feeds and artwork always come from the network. The
+   Whisper speech model is NOT precached here; transformers.js downloads it
+   on first use into its own browser cache. */
 
-const CACHE_NAME = 'podroost-shell-v8';
+const CACHE_NAME = 'podroost-shell-v9';
 const SHELL_FILES = [
   '.',
   'index.html',

@@ -3,7 +3,10 @@
 **A home for your podcasts, with AI notes.**
 
 PodRoost is a simple, installable podcast player that runs entirely in the
-browser. No build step, no dependencies, no account, no cloud AI.
+browser. No build step, no account, no cloud AI. The one external download
+is optional: if you ask PodRoost to transcribe an episode that has no
+publisher transcript, it fetches the Whisper speech model (see below) and
+then runs it on your device.
 
 **Design: Primary Blocks on Classroom Navy** — a minimalist
 elementary-classroom scheme: deep navy (#16213e) background, cream text on
@@ -37,9 +40,27 @@ accents, rotating light blue/yellow/green episode blocks).
   jump-to-match. Plain-text transcripts show as paragraphs without
   tap-to-jump; episodes without one say so plainly. Fetched transcripts
   are cached on-device (last 20 episodes) so reopening is instant.
+- **Make a transcript (on-device Whisper)** — when a show provides no
+  transcript, the transcript panel offers "Transcribe this episode."
+  You pick the speech model size, and the choice is remembered:
+  **Small** (whisper-tiny.en, ~40 MB download, faster, rougher on names)
+  or **Bigger** (whisper-base.en, ~140 MB download, better names and
+  accuracy, slower; Bigger is the default). The model downloads once from
+  the Hugging Face CDN via transformers.js and stays in the browser
+  cache — a "downloaded ✓" badge shows which sizes are already on the
+  device. Transcription then runs entirely on-device: playback pauses,
+  a progress bar shows each stage (model download, fetching audio,
+  transcribing by timestamp) with elapsed time and a Cancel button, and
+  the result appears in the same timed-paragraph view (tap-to-jump,
+  highlight/follow, search), labeled "Made on this device — Whisper
+  (small/bigger)." Made transcripts are saved in the same per-episode
+  cache, feed AI Notes, and can be deleted or redone at the other size.
+  A publisher transcript always wins when the feed provides one, and
+  transcription never starts by itself.
 - **AI Notes** — one tap builds a summary, key points, and people/places and
   topics mentioned, extracted on-device from the publisher transcript when
-  the feed provides one (`podcast:transcript`), otherwise from the episode
+  the feed provides one (`podcast:transcript`), otherwise from a transcript
+  made on this device when one exists, otherwise from the episode
   description. The source is always labeled. No cloud AI, no API key.
 - **Installable PWA** — web app manifest, theme color, app icons, and a
   service worker that caches the app shell for offline opening. An
@@ -70,7 +91,7 @@ offline shell.
 | --- | --- |
 | `index.html` | Page structure |
 | `styles.css` | Mobile-first Primary Blocks styling (classroom primary colors) |
-| `app.js` | Search, RSS parsing, player, queue, transcripts, AI Notes |
+| `app.js` | Search, RSS parsing, player, queue, transcripts, on-device Whisper, AI Notes |
 | `manifest.webmanifest` | PWA manifest (name/short name: PodRoost) |
 | `sw.js` | Service worker — caches the app shell only |
 | `icon.svg` | App icon (Echo the Owl — red owl on a branch, Classroom Navy) |
@@ -91,5 +112,18 @@ offline shell.
   a cloud AI summary and cannot answer questions about an episode.
 - **Audio streams from the publisher.** Episodes play from the feed's own
   audio URL; there are no offline downloads.
+- **On-device transcription has real limits.** Keep PodRoost open on
+  screen while Whisper works — Safari slows or pauses background pages,
+  so there is no overnight transcription. It uses real battery, and a
+  long episode can take a good chunk of its running time. Wi-Fi is
+  recommended for the first model download (~40 MB small, ~140 MB
+  bigger). Some shows block downloading their audio file (CORS), even
+  through the proxy fallback; those episodes cannot be transcribed and
+  PodRoost says so instead of failing silently. Episodes over 2 hours
+  are refused to protect iPhone memory. The model files come from the
+  Hugging Face CDN and the transformers.js library from the jsDelivr
+  CDN, both only when you tap Transcribe; the episode audio itself
+  never leaves the device, and clearing site data removes the cached
+  model and made transcripts.
 
 Live site (GitHub Pages): https://apadresfan.github.io/PodRoost/

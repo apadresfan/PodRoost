@@ -722,6 +722,63 @@ button.transcript-para:active { transform: scale(0.99); }
   padding: 0 2px;
 }
 
+/* On-device Whisper box: yellow block on navy, Primary Blocks language */
+.whisper-box {
+  background: var(--block-yellow);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  padding: 14px;
+  margin: 4px 0 12px;
+}
+.whisper-box[hidden] { display: none; }
+.whisper-intro { margin: 0 0 10px; font-size: 16px; font-weight: 700; line-height: 1.45; }
+.whisper-model-picker {
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: var(--paper);
+  margin: 0 0 10px;
+  padding: 10px 12px 12px;
+}
+.whisper-model-picker legend { font-weight: 800; padding: 0 6px; }
+.whisper-model-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 6px;
+  border-radius: 10px;
+  font-size: 16px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.whisper-model-option + .whisper-model-option { border-top: 2px dashed #999999; }
+.whisper-model-option input { width: 22px; height: 22px; margin-top: 2px; flex: none; accent-color: var(--blue); }
+.whisper-model-option small { color: #444444; font-weight: 600; }
+.whisper-downloaded { color: var(--green); font-weight: 800; }
+.whisper-warning { margin: 0 0 12px; font-size: 15px; line-height: 1.5; }
+.whisper-progress-wrap { margin: 0 0 12px; }
+.whisper-progress-wrap[hidden] { display: none; }
+.whisper-progress-track {
+  height: 22px;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.whisper-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: var(--green);
+  transition: width 0.3s ease;
+}
+.whisper-progress-text { margin: 8px 2px 0; font-size: 15px; font-weight: 700; line-height: 1.45; }
+.whisper-box .status.error { color: #b71c1c; }
+.whisper-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+#whisper-start { background: var(--green); color: #ffffff; }
+#whisper-cancel { background: var(--red); color: #ffffff; }
+#whisper-delete { background: var(--paper); color: var(--ink); }
+.whisper-actions .btn[hidden] { display: none; }
+
 @media (min-width: 700px) {
   .app-header h1 { font-size: 34px; }
   .show-item img, .episode-item img { width: 76px; height: 76px; }

@@ -183,6 +183,39 @@
         <p id="transcript-status" class="status" role="status"></p>
         <button id="transcript-retry" class="btn" type="button" hidden>Try again</button>
         <button id="transcript-follow" class="btn" type="button" hidden>Follow playback</button>
+
+        <!-- On-device Whisper: make a transcript when the show provides none -->
+        <div id="whisper-box" class="whisper-box" hidden>
+          <p id="whisper-intro" class="whisper-intro"></p>
+          <fieldset id="whisper-model-picker" class="whisper-model-picker">
+            <legend>Speech model size — your pick</legend>
+            <label class="whisper-model-option">
+              <input type="radio" name="whisper-model" value="small">
+              <span><strong>Small</strong> — faster, rougher on names<br>
+              <small>~40 MB download, once <span id="whisper-downloaded-small" class="whisper-downloaded" hidden>· downloaded ✓</span></small></span>
+            </label>
+            <label class="whisper-model-option">
+              <input type="radio" name="whisper-model" value="bigger">
+              <span><strong>Bigger</strong> — better names and accuracy, slower<br>
+              <small>~140 MB download, once <span id="whisper-downloaded-bigger" class="whisper-downloaded" hidden>· downloaded ✓</span></small></span>
+            </label>
+          </fieldset>
+          <p id="whisper-warning" class="whisper-warning">Before you start: playback pauses while transcribing, keep PodRoost open on screen until it finishes, and expect real battery use. Wi-Fi is recommended for the first model download. The episode audio never leaves this device.</p>
+          <div id="whisper-progress-wrap" class="whisper-progress-wrap" hidden>
+            <div class="whisper-progress-track" role="progressbar" aria-label="Transcription progress"
+                 aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="whisper-progress-track">
+              <div id="whisper-progress-bar" class="whisper-progress-bar"></div>
+            </div>
+            <p id="whisper-progress-text" class="whisper-progress-text" role="status"></p>
+          </div>
+          <p id="whisper-error" class="status error" role="alert" hidden></p>
+          <div class="whisper-actions">
+            <button id="whisper-start" class="btn" type="button">Transcribe this episode</button>
+            <button id="whisper-cancel" class="btn" type="button" hidden>Cancel</button>
+            <button id="whisper-delete" class="btn" type="button" hidden>Delete transcript</button>
+          </div>
+        </div>
+
         <div id="transcript-body" class="transcript-body" tabindex="0" aria-label="Episode transcript"></div>
       </section>
 

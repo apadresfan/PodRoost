@@ -1,7 +1,9 @@
 'use strict';
 
 /* PodRoost — a home for your podcasts, with AI notes.
-   Static PWA, no build step, no dependencies.
+   Static PWA, no build step. The only external code is transformers.js,
+   loaded from a CDN on demand when Ronald asks Whisper to transcribe an
+   episode with no publisher transcript; the model then caches on-device.
    Library, queue, positions and played state live in localStorage on this device. */
 
 const $ = (sel) => document.querySelector(sel);
@@ -10,6 +12,32 @@ const STORAGE_KEY = 'podroost.v1';
 const INSTALL_DISMISSED_KEY = 'podroost.installDismissed';
 const TRANSCRIPT_CACHE_KEY = 'podroost.transcripts.v1';
 const TRANSCRIPT_CACHE_MAX = 20; // episodes kept; oldest evicted first
+const WHISPER_DOWNLOADED_KEY = 'podroost.whisperModels.v1';
+
+/* On-device Whisper models (transformers.js, Xenova ONNX builds).
+   Small is fully 8-bit quantized (~40 MB). Bigger keeps a full-precision
+   encoder with an 8-bit decoder (~140 MB) — the encoder is the part that
+   loses accuracy when quantized, and names matter. Model files download
+   once from the Hugging Face CDN and stay in the browser cache; the audio
+   itself never leaves the device. */
+const WHISPER_MODELS = {
+  small: {
+    id: 'Xenova/whisper-tiny.en', label: 'small', sizeLabel: '~40 MB',
+    dtype: 'q8',
+  },
+  bigger: {
+    id: 'Xenova/whisper-base.en', label: 'bigger', sizeLabel: '~140 MB',
+    dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' },
+  },
+};
+const TRANSFORMERS_CDN = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+const WHISPER_SLICE_SEC = 300;      // transcribe in ~5-minute windows
+const WHISPER_OVERLAP_SEC = 2;      // small overlap so boundary words survive
+const WHISPER_MAX_SEC = 2 * 60 * 60; // decoded-audio memory guard for iPhone
+
+function normalizeWhisperModel(value) {
+  return value === 'small' || value === 'bigger' ? value : 'bigger';
+}
 const SUGGESTIONS = ['Crime Junkie', 'The Daily', 'Hard Fork', 'Stuff You Should Know', 'Radiolab'];
 
 /* ---------------- State ---------------- */
@@ -22,6 +50,7 @@ const defaultState = () => ({
   speed: 1,
   episodeSort: 'date-newest', // see EPISODE_SORTS — episode list order
   hideListened: false,   // true hides listened episodes from the show episode list
+  whisperModel: 'bigger', // 'small' | 'bigger' — Ronald picks, remembered
 });
 
 const EPISODE_SORTS = [
@@ -47,11 +76,15 @@ let sleepAtEpisodeEnd = false;
 let lastPositionSave = 0;
 let seeking = false;
 
-/* Publisher-transcript panel state for the episode in the player. */
+/* Transcript panel state for the episode in the player. The transcript is
+   either the publisher's (feed-provided, always wins) or one made on this
+   device with Whisper when the show provides none. */
 let transcriptState = {
   episodeId: null,   // episode the loaded paragraphs belong to
   paragraphs: [],    // [{start, end, text, speaker}] — start/end null when untimed
   timed: false,
+  source: null,      // 'publisher' | 'whisper' | null
+  model: null,       // Whisper model size that made it: 'small' | 'bigger'
   activeIndex: -1,   // paragraph matching the playhead
   follow: true,      // auto-scroll with playback until the user scrolls manually
   programmaticScroll: false,
@@ -68,6 +101,7 @@ function loadState() {
     const loaded = Object.assign(defaultState(), JSON.parse(raw));
     loaded.episodeSort = normalizeEpisodeSort(loaded.episodeSort);
     loaded.hideListened = !!loaded.hideListened;
+    loaded.whisperModel = normalizeWhisperModel(loaded.whisperModel);
     return loaded;
   } catch (e) {
     return defaultState();
@@ -425,7 +459,8 @@ function renderEpisodeList(episodes) {
   const hidden = state.hideListened ? listenedCount(episodes) : 0;
   updateHideListenedButton(hidden);
   const list = $('#episode-list');
-  list.innerHTML = visible.map(episodeListItem).join('');
+  const transcriptCache = loadTranscriptCache();
+  list.innerHTML = visible.map((ep) => episodeListItem(ep, transcriptCache)).join('');
   bindEpisodeButtons(list, visible);
   const empty = $('#episode-empty');
   const allHidden = episodes.length > 0 && visible.length === 0 && state.hideListened;
@@ -485,7 +520,22 @@ function episodeMeta(ep) {
   return bits.join(' · ');
 }
 
-function episodeListItem(ep) {
+/* Row Transcript button for every episode: publisher transcript when the
+   feed has one, ✓ when one was made on this device, otherwise an offer to
+   make one. Opening it never auto-starts transcription. */
+function transcriptRowButton(ep, cache) {
+  const made = !ep.transcriptUrl && cache &&
+    transcriptCacheMatch(cache.byId[ep.id], ep);
+  const title = ep.transcriptUrl
+    ? 'Publisher transcript available'
+    : made
+      ? 'Transcript made on this device'
+      : 'No publisher transcript — make one on this device';
+  return '<button class="btn btn-transcript-row" data-transcript="' + ep.id +
+    '" title="' + title + '">Transcript' + (made ? ' ✓' : '') + '</button>';
+}
+
+function episodeListItem(ep, transcriptCache) {
   return '<li class="episode-item' + (state.played[ep.id] ? ' is-played' : '') + '" data-episode-id="' + ep.id + '">' +
     (ep.artwork ? '<img src="' + esc(ep.artwork) + '" alt="" loading="lazy">' : '<img alt="">') +
     '<div class="item-main">' +
@@ -495,9 +545,7 @@ function episodeListItem(ep) {
     '</div>' +
     '<div class="item-actions">' +
       '<button class="btn" data-play="' + ep.id + '" aria-label="Play episode" title="Play">▶</button>' +
-      (ep.transcriptUrl
-        ? '<button class="btn btn-transcript-row" data-transcript="' + ep.id + '" title="Publisher transcript available">Transcript</button>'
-        : '') +
+      transcriptRowButton(ep, transcriptCache) +
       '<button class="btn" data-queue="' + ep.id + '">+ Queue</button>' +
       '<button class="btn' + (state.played[ep.id] ? ' btn-listened' : '') +
         '" data-toggle-played="' + ep.id + '" aria-pressed="' + !!state.played[ep.id] + '"' +
@@ -547,6 +595,7 @@ function renderQueue() {
   const badge = $('#queue-count');
   badge.hidden = state.queue.length === 0;
   badge.textContent = state.queue.length;
+  const transcriptCache = loadTranscriptCache();
   list.innerHTML = state.queue.map((ep) =>
     '<li class="episode-item" data-episode-id="' + ep.id + '">' +
       (ep.artwork ? '<img src="' + esc(ep.artwork) + '" alt="" loading="lazy">' : '<img alt="">') +
@@ -557,9 +606,7 @@ function renderQueue() {
       '</div>' +
       '<div class="item-actions">' +
         '<button class="btn" data-play="' + ep.id + '" aria-label="Play episode" title="Play">▶</button>' +
-        (ep.transcriptUrl
-          ? '<button class="btn btn-transcript-row" data-transcript="' + ep.id + '" title="Publisher transcript available">Transcript</button>'
-          : '') +
+        transcriptRowButton(ep, transcriptCache) +
         '<button class="btn" data-remove-queue="' + ep.id + '">Remove</button>' +
       '</div>' +
     '</li>'
@@ -593,6 +640,8 @@ function savePosition() {
 
 function playEpisode(episode, openSheet, autoplay) {
   if (!episode) return;
+  // Switching episodes stops a transcription job for the old one.
+  if (whisperJob && whisperJob.episodeId !== episode.id) cancelWhisperJob();
   savePosition();
   const transcriptWasOpen = !$('#transcript-panel').hidden;
   currentEpisode = episode;
@@ -662,6 +711,11 @@ function updateSeekUI() {
 
 function togglePlay() {
   if (!currentEpisode) return;
+  if (whisperJob && audio.paused) {
+    setStatus($('#player-status'),
+      'Playback stays paused while transcribing — cancel transcription to play.');
+    return;
+  }
   if (audio.paused) {
     audio.play().catch(() => {
       setStatus($('#player-status'), 'The audio could not be loaded from the publisher’s host.', true);
@@ -1048,20 +1102,38 @@ function loadTranscriptCache() {
   return { order: [], byId: {} };
 }
 
+/* Does a cache entry belong to this episode, in its current form?
+   Publisher entries match on transcript URL; Whisper-made entries match on
+   audio URL and only count when the feed provides no transcript — a
+   publisher transcript always wins over one we made. */
+function transcriptCacheMatch(entry, episode) {
+  if (!entry || !Array.isArray(entry.paragraphs) || !entry.paragraphs.length) return false;
+  if (episode.transcriptUrl) {
+    return entry.source !== 'whisper' && entry.url === episode.transcriptUrl;
+  }
+  return entry.source === 'whisper' && entry.audioUrl === episode.audioUrl;
+}
+
 function cachedTranscript(episode) {
   const entry = loadTranscriptCache().byId[episode.id];
-  if (entry && entry.url === episode.transcriptUrl &&
-      Array.isArray(entry.paragraphs) && entry.paragraphs.length) {
-    return { paragraphs: entry.paragraphs, timed: !!entry.timed, fromCache: true };
+  if (transcriptCacheMatch(entry, episode)) {
+    return {
+      paragraphs: entry.paragraphs, timed: !!entry.timed, fromCache: true,
+      source: entry.source === 'whisper' ? 'whisper' : 'publisher',
+      model: entry.model || null,
+    };
   }
   return null;
 }
 
-function cacheTranscript(episode, parsed) {
+function cacheTranscript(episode, parsed, meta) {
   try {
     const cache = loadTranscriptCache();
     cache.byId[episode.id] = {
-      url: episode.transcriptUrl,
+      url: episode.transcriptUrl || '',
+      audioUrl: episode.audioUrl || '',
+      source: (meta && meta.source) || 'publisher',
+      model: (meta && meta.model) || null,
       timed: parsed.timed,
       paragraphs: parsed.paragraphs,
       savedAt: Date.now(),
@@ -1072,7 +1144,19 @@ function cacheTranscript(episode, parsed) {
       delete cache.byId[cache.order.shift()];
     }
     localStorage.setItem(TRANSCRIPT_CACHE_KEY, JSON.stringify(cache));
-  } catch (e) { /* storage full — transcript still shows this visit */ }
+    return true;
+  } catch (e) {
+    return false; /* storage full — transcript still shows this visit */
+  }
+}
+
+function deleteCachedTranscript(episode) {
+  try {
+    const cache = loadTranscriptCache();
+    delete cache.byId[episode.id];
+    cache.order = cache.order.filter((id) => id !== episode.id);
+    localStorage.setItem(TRANSCRIPT_CACHE_KEY, JSON.stringify(cache));
+  } catch (e) { /* ignore — panel state is cleared either way */ }
 }
 
 /* Fetch (or reuse the cached) publisher transcript for an episode. */
@@ -1084,15 +1168,18 @@ async function fetchTranscript(episode, force) {
   const raw = await fetchTextChain(episode.transcriptUrl);
   const parsed = parseTranscript(raw, episode.transcriptType);
   if (!parsed.paragraphs.length) throw new Error('Transcript file was empty');
-  cacheTranscript(episode, parsed);
-  return { paragraphs: parsed.paragraphs, timed: parsed.timed, fromCache: false };
+  cacheTranscript(episode, parsed, { source: 'publisher' });
+  return {
+    paragraphs: parsed.paragraphs, timed: parsed.timed,
+    fromCache: false, source: 'publisher', model: null,
+  };
 }
 
 function resetTranscriptPanel() {
   transcriptState = {
-    episodeId: null, paragraphs: [], timed: false, activeIndex: -1,
-    follow: true, programmaticScroll: false, query: '', matches: [],
-    matchPos: -1, loadingFor: null,
+    episodeId: null, paragraphs: [], timed: false, source: null, model: null,
+    activeIndex: -1, follow: true, programmaticScroll: false, query: '',
+    matches: [], matchPos: -1, loadingFor: null,
   };
   $('#transcript-panel').hidden = true;
   $('#btn-transcript').setAttribute('aria-expanded', 'false');
@@ -1101,6 +1188,7 @@ function resetTranscriptPanel() {
   setStatus($('#transcript-status'), '');
   $('#transcript-retry').hidden = true;
   $('#transcript-follow').hidden = true;
+  if (!whisperJob) $('#whisper-box').hidden = true;
   updateTranscriptSearchUI();
 }
 
@@ -1125,17 +1213,44 @@ async function openTranscript(force) {
   panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
   if (!ep.transcriptUrl) {
+    // No publisher transcript: show one made on this device if we have it,
+    // otherwise offer to make one with Whisper. Never auto-start.
+    if (whisperJob && whisperJob.episodeId === ep.id) {
+      showWhisperBox('running');
+      return;
+    }
+    const made = cachedTranscript(ep);
     transcriptState.episodeId = ep.id;
-    transcriptState.paragraphs = [];
-    transcriptState.timed = false;
-    $('#transcript-body').innerHTML = '';
+    transcriptState.activeIndex = -1;
+    transcriptState.follow = true;
     $('#transcript-retry').hidden = true;
     $('#transcript-follow').hidden = true;
-    setStatus($('#transcript-status'),
-      'This show doesn’t provide a transcript for this episode yet.');
-    updateTranscriptSearchUI();
+    if (made) {
+      transcriptState.paragraphs = made.paragraphs;
+      transcriptState.timed = made.timed;
+      transcriptState.source = 'whisper';
+      transcriptState.model = made.model;
+      setStatus($('#transcript-status'), whisperTranscriptLabel(made.model) +
+        ' · tap a paragraph to jump there');
+      renderTranscript();
+      updateTranscriptHighlight(true);
+      showWhisperBox('made');
+    } else {
+      transcriptState.paragraphs = [];
+      transcriptState.timed = false;
+      transcriptState.source = null;
+      transcriptState.model = null;
+      $('#transcript-body').innerHTML = '';
+      setStatus($('#transcript-status'),
+        'This show doesn’t provide a transcript for this episode yet.');
+      updateTranscriptSearchUI();
+      showWhisperBox('ready');
+    }
     return;
   }
+
+  // Publisher transcript present — it always wins; no Whisper box.
+  $('#whisper-box').hidden = true;
 
   if (!force && transcriptState.episodeId === ep.id && transcriptState.paragraphs.length) {
     updateTranscriptHighlight(true);
@@ -1152,6 +1267,8 @@ async function openTranscript(force) {
     transcriptState.episodeId = ep.id;
     transcriptState.paragraphs = result.paragraphs;
     transcriptState.timed = result.timed;
+    transcriptState.source = 'publisher';
+    transcriptState.model = null;
     transcriptState.activeIndex = -1;
     transcriptState.follow = true;
     $('#transcript-follow').hidden = true;
@@ -1210,6 +1327,11 @@ function renderTranscript() {
     el.addEventListener('click', () => {
       const p = transcriptState.paragraphs[parseInt(el.dataset.transcriptPara, 10)];
       if (!p || p.start == null) return;
+      if (whisperJob) {
+        setStatus($('#player-status'),
+          'Playback stays paused while transcribing — cancel transcription to play.');
+        return;
+      }
       transcriptState.follow = true;
       $('#transcript-follow').hidden = true;
       audio.currentTime = p.start;
@@ -1283,6 +1405,454 @@ function updateTranscriptHighlight(forceScroll) {
   if (index >= 0 && transcriptState.follow) scrollTranscriptTo(index);
 }
 
+/* ---------------- On-device Whisper transcription ----------------
+   For episodes with no publisher transcript. Ronald picks the model size;
+   the model downloads once from the Hugging Face CDN (transformers.js)
+   into the browser cache, then transcription runs entirely on-device.
+   Playback pauses during a job, progress is always visible, and nothing
+   ever auto-starts. */
+
+let whisperJob = null;          // running job, or null
+let whisperBoxMode = 'ready';   // 'ready' | 'made' | 'running' | 'error'
+const whisperPipelines = {};    // modelKey -> loaded transformers.js pipeline
+
+function whisperTranscriptLabel(model) {
+  return 'Made on this device — Whisper (' + normalizeWhisperModel(model) + ')';
+}
+
+/* Which models have finished downloading on this device (our own record;
+   the browser cache itself is checked too, in refreshWhisperBadges). */
+function downloadedWhisperModels() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(WHISPER_DOWNLOADED_KEY) || '{}');
+    return { small: !!parsed.small, bigger: !!parsed.bigger };
+  } catch (e) {
+    return { small: false, bigger: false };
+  }
+}
+
+function markWhisperModelDownloaded(modelKey) {
+  try {
+    const models = downloadedWhisperModels();
+    models[modelKey] = true;
+    localStorage.setItem(WHISPER_DOWNLOADED_KEY, JSON.stringify(models));
+  } catch (e) { /* ignore — badge is a nicety, cache still works */ }
+  refreshWhisperBadges();
+}
+
+function refreshWhisperBadges() {
+  const models = downloadedWhisperModels();
+  $('#whisper-downloaded-small').hidden = !models.small;
+  $('#whisper-downloaded-bigger').hidden = !models.bigger;
+  // Best-effort: if the browser cache holds model files but our record was
+  // cleared, still show the badge. transformers.js caches under its own name.
+  if ('caches' in window && (!models.small || !models.bigger)) {
+    caches.keys().then((names) => Promise.all(
+      names.map((name) => caches.open(name).then((cache) => cache.keys()))
+    )).then((keyLists) => {
+      const urls = keyLists.flat().map((req) => req.url);
+      ['small', 'bigger'].forEach((key) => {
+        if (!models[key] && urls.some((u) => u.includes(WHISPER_MODELS[key].id))) {
+          $('#whisper-downloaded-' + key).hidden = false;
+        }
+      });
+    }).catch(() => { /* cache inspection is optional */ });
+  }
+}
+
+/* ~5-minute transcription windows covering the episode. Each window reads
+   a couple of seconds early (overlap) so words on a boundary survive;
+   cues from the overlap are dropped by whisperCuesFromChunks. */
+function planWhisperSlices(durationSec) {
+  const slices = [];
+  if (!isFinite(durationSec) || durationSec <= 0) return slices;
+  for (let start = 0; start < durationSec; start += WHISPER_SLICE_SEC) {
+    slices.push({
+      start,
+      end: Math.min(durationSec, start + WHISPER_SLICE_SEC),
+      readFrom: Math.max(0, start - WHISPER_OVERLAP_SEC),
+    });
+  }
+  return slices;
+}
+
+/* transformers.js chunks [{timestamp:[start,end], text}] from one window
+   -> cues on the episode timeline. offsetSec is where the window's audio
+   began; cues starting before minStartSec belong to the previous window's
+   overlap and are dropped. */
+function whisperCuesFromChunks(chunks, offsetSec, minStartSec) {
+  const cues = [];
+  (chunks || []).forEach((chunk) => {
+    const text = cleanCueText(chunk && chunk.text);
+    if (!text) return;
+    const ts = (chunk && chunk.timestamp) || [];
+    const start = (typeof ts[0] === 'number' ? ts[0] : 0) + offsetSec;
+    const end = (typeof ts[1] === 'number' ? ts[1] : ts[0] || 0) + offsetSec;
+    if (start < minStartSec - 0.5) return;
+    cues.push({ start, end: Math.max(end, start), text, speaker: '' });
+  });
+  return cues;
+}
+
+function showWhisperBox(mode) {
+  whisperBoxMode = mode;
+  const box = $('#whisper-box');
+  box.hidden = false;
+  document.querySelectorAll('input[name="whisper-model"]').forEach((radio) => {
+    radio.checked = radio.value === state.whisperModel;
+    radio.disabled = mode === 'running';
+  });
+  refreshWhisperBadges();
+  const intro = $('#whisper-intro');
+  const startBtn = $('#whisper-start');
+  $('#whisper-warning').hidden = mode === 'running';
+  $('#whisper-progress-wrap').hidden = mode !== 'running';
+  $('#whisper-cancel').hidden = mode !== 'running';
+  $('#whisper-cancel').disabled = false;
+  $('#whisper-delete').hidden = mode !== 'made';
+  startBtn.hidden = mode === 'running';
+  if (mode !== 'error') $('#whisper-error').hidden = true;
+  if (mode === 'ready' || mode === 'error') {
+    intro.textContent = 'No publisher transcript — make one right on this ' +
+      'device with Whisper. Free and private: the speech model downloads ' +
+      'once, then everything runs here. No account, no cloud.';
+    startBtn.textContent = mode === 'error'
+      ? 'Try again' : 'Transcribe this episode';
+  } else if (mode === 'made') {
+    intro.textContent = whisperTranscriptLabel(transcriptState.model) +
+      '. Pick a model size and transcribe again to redo it, or delete it.';
+    startBtn.textContent = 'Transcribe again';
+  } else if (mode === 'running') {
+    intro.textContent = 'Making your transcript on this device. ' +
+      'Playback is paused — keep PodRoost open until it finishes.';
+  }
+}
+
+function paintWhisperProgress() {
+  if (!whisperJob) return;
+  const pct = Math.max(0, Math.min(100, Math.round(whisperJob.progressPct || 0)));
+  $('#whisper-progress-bar').style.width = pct + '%';
+  $('#whisper-progress-track').setAttribute('aria-valuenow', String(pct));
+  const elapsed = fmtTime((Date.now() - whisperJob.startedAt) / 1000);
+  $('#whisper-progress-text').textContent =
+    (whisperJob.progressText || 'Working…') + ' · ' + elapsed + ' elapsed';
+}
+
+function setWhisperProgress(pct, text) {
+  if (!whisperJob) return;
+  whisperJob.progressPct = pct;
+  whisperJob.progressText = text;
+  paintWhisperProgress();
+}
+
+/* Download the episode audio: direct first, then the same proxy chain as
+   feeds. Streams with progress when the host reports a size. */
+async function fetchEpisodeAudio(episode, job, onProgress) {
+  let lastError = null;
+  for (let attempt = 0; attempt < PROXIES.length; attempt++) {
+    if (job.cancelled) throw new Error('cancelled');
+    const controller = new AbortController();
+    const onJobAbort = () => controller.abort();
+    job.abort.signal.addEventListener('abort', onJobAbort);
+    const timer = setTimeout(() => controller.abort(), 20 * 60 * 1000);
+    try {
+      onProgress(0, 0, attempt);
+      const res = await fetch(PROXIES[attempt](episode.audioUrl),
+        { signal: controller.signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const type = (res.headers.get('content-type') || '').toLowerCase();
+      if (type.includes('text/html') || type.includes('application/json')) {
+        throw new Error('host returned a web page, not audio');
+      }
+      const total = parseInt(res.headers.get('content-length') || '0', 10) || 0;
+      if (res.body && res.body.getReader) {
+        const reader = res.body.getReader();
+        const parts = [];
+        let loaded = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          parts.push(value);
+          loaded += value.length;
+          onProgress(loaded, total, attempt);
+        }
+        const buffer = new Uint8Array(loaded);
+        let at = 0;
+        parts.forEach((part) => { buffer.set(part, at); at += part.length; });
+        if (loaded < 100000) throw new Error('audio download was too small to be an episode');
+        return buffer.buffer;
+      }
+      const buffer = await res.arrayBuffer();
+      if (buffer.byteLength < 100000) throw new Error('audio download was too small to be an episode');
+      onProgress(buffer.byteLength, buffer.byteLength, attempt);
+      return buffer;
+    } catch (e) {
+      if (job.cancelled) throw new Error('cancelled');
+      lastError = e;
+    } finally {
+      clearTimeout(timer);
+      job.abort.signal.removeEventListener('abort', onJobAbort);
+    }
+  }
+  throw new Error('This show blocks downloading its audio file, even ' +
+    'through the proxy fallback, so PodRoost cannot transcribe it. (' +
+    (lastError ? lastError.message : 'download failed') + ')');
+}
+
+/* Decode compressed audio to mono 16 kHz samples (Int16 to halve memory).
+   The compressed buffer and decoded AudioBuffer are released by the caller
+   dropping references; only the Int16 samples are kept for slicing. */
+async function decodeToMono16k(arrayBuffer) {
+  const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OfflineCtx) throw new Error('This browser cannot decode audio for transcription.');
+  let decoded;
+  try {
+    decoded = await new OfflineCtx(1, 16000, 16000).decodeAudioData(arrayBuffer);
+  } catch (e) {
+    throw new Error('Safari could not decode this episode’s audio ' +
+      '(unusual format, or too large for this device).');
+  }
+  const durationSec = decoded.duration;
+  if (!durationSec || durationSec < 5) {
+    throw new Error('The downloaded audio was too short to transcribe.');
+  }
+  if (durationSec > WHISPER_MAX_SEC) {
+    throw new Error('This episode is ' + fmtDuration(durationSec) +
+      ' long — over PodRoost’s ' + fmtDuration(WHISPER_MAX_SEC) +
+      ' on-device transcription limit for iPhone memory.');
+  }
+  const channels = [];
+  for (let c = 0; c < decoded.numberOfChannels; c++) {
+    channels.push(decoded.getChannelData(c));
+  }
+  const rate = decoded.sampleRate;
+  const outLength = Math.floor(durationSec * 16000);
+  const samples = new Int16Array(outLength);
+  for (let i = 0; i < outLength; i++) {
+    const pos = (i / 16000) * rate;
+    const at = Math.floor(pos);
+    const frac = pos - at;
+    let value = 0;
+    for (let c = 0; c < channels.length; c++) {
+      const data = channels[c];
+      const a = data[Math.min(at, data.length - 1)] || 0;
+      const b = data[Math.min(at + 1, data.length - 1)] || 0;
+      value += a + (b - a) * frac;
+    }
+    value /= channels.length;
+    samples[i] = Math.max(-32768, Math.min(32767, Math.round(value * 32767)));
+  }
+  return { samples, durationSec };
+}
+
+/* Load (downloading on first use) the chosen Whisper pipeline. */
+async function loadWhisperPipeline(modelKey, onProgress) {
+  if (whisperPipelines[modelKey]) return whisperPipelines[modelKey];
+  // Only keep one model in memory at a time.
+  for (const key of Object.keys(whisperPipelines)) {
+    try { await whisperPipelines[key].dispose(); } catch (e) { /* ignore */ }
+    delete whisperPipelines[key];
+  }
+  const transformers = await import(TRANSFORMERS_CDN);
+  if (transformers.env) {
+    transformers.env.allowLocalModels = false;
+    transformers.env.useBrowserCache = true;
+  }
+  const files = {};
+  const transcriber = await transformers.pipeline(
+    'automatic-speech-recognition',
+    WHISPER_MODELS[modelKey].id,
+    {
+      dtype: WHISPER_MODELS[modelKey].dtype,
+      progress_callback: (event) => {
+        if (!event || !event.file) return;
+        if (event.status === 'progress' || event.status === 'done') {
+          files[event.file] = {
+            loaded: event.loaded || 0,
+            total: event.total || 0,
+          };
+          let loaded = 0;
+          let total = 0;
+          Object.values(files).forEach((f) => { loaded += f.loaded; total += f.total; });
+          onProgress(total ? (loaded / total) * 100 : 0, loaded, total);
+        }
+      },
+    }
+  );
+  whisperPipelines[modelKey] = transcriber;
+  markWhisperModelDownloaded(modelKey);
+  return transcriber;
+}
+
+function endWhisperJob() {
+  if (!whisperJob) return;
+  clearInterval(whisperJob.timer);
+  if (whisperJob.wakeLock) {
+    whisperJob.wakeLock.release().catch(() => { /* ignore */ });
+  }
+  whisperJob = null;
+}
+
+function cancelWhisperJob() {
+  if (!whisperJob || whisperJob.cancelled) return;
+  whisperJob.cancelled = true;
+  whisperJob.abort.abort();
+  $('#whisper-cancel').disabled = true;
+  setWhisperProgress(whisperJob.progressPct,
+    'Cancelling — stopping after the current piece…');
+}
+
+async function startWhisperTranscription() {
+  const ep = currentEpisode;
+  if (!ep || whisperJob) return;
+  if (ep.transcriptUrl) return; // publisher transcript wins; never offered
+  const modelKey = normalizeWhisperModel(state.whisperModel);
+  const model = WHISPER_MODELS[modelKey];
+
+  audio.pause();
+  setStatus($('#player-status'),
+    'Playback paused while PodRoost transcribes on this device.');
+  whisperJob = {
+    episodeId: ep.id, modelKey, cancelled: false,
+    abort: new AbortController(), startedAt: Date.now(),
+    progressPct: 0, progressText: 'Starting…', timer: null, wakeLock: null,
+  };
+  const job = whisperJob;
+  job.timer = setInterval(paintWhisperProgress, 1000);
+  if (navigator.wakeLock && navigator.wakeLock.request) {
+    navigator.wakeLock.request('screen')
+      .then((lock) => { job.wakeLock = lock; })
+      .catch(() => { /* screen may dim; transcription still runs */ });
+  }
+  showWhisperBox('running');
+  setWhisperProgress(1, 'Preparing the ' + modelKey + ' Whisper model…');
+
+  try {
+    // 1) Model (downloads once, then browser cache).
+    const already = downloadedWhisperModels()[modelKey];
+    const transcriber = await loadWhisperPipeline(modelKey, (pct, loaded, total) => {
+      const mb = (n) => (n / 1048576).toFixed(0);
+      setWhisperProgress(1 + pct * 0.14,
+        'Downloading the ' + modelKey + ' speech model (' + model.sizeLabel +
+        ', one time) — ' + Math.round(pct) + '%' +
+        (total ? ' (' + mb(loaded) + ' of ' + mb(total) + ' MB)' : '') +
+        '. Wi-Fi recommended.');
+    });
+    if (job.cancelled) throw new Error('cancelled');
+    setWhisperProgress(15, already
+      ? 'Speech model ready (already downloaded). Fetching the episode audio…'
+      : 'Speech model downloaded and saved on this device. Fetching the episode audio…');
+
+    // 2) Episode audio.
+    let arrayBuffer = await fetchEpisodeAudio(ep, job, (loaded, total, attempt) => {
+      const mb = (n) => (n / 1048576).toFixed(1);
+      setWhisperProgress(total ? 15 + (loaded / total) * 10 : 18,
+        'Fetching episode audio' + (attempt > 0 ? ' (via proxy)' : '') + ' — ' +
+        mb(loaded) + ' MB' + (total ? ' of ' + mb(total) + ' MB' : '') + '…');
+    });
+    if (job.cancelled) throw new Error('cancelled');
+
+    // 3) Decode to 16 kHz mono, then release the compressed copy.
+    setWhisperProgress(26, 'Preparing the audio…');
+    const decoded = await decodeToMono16k(arrayBuffer);
+    arrayBuffer = null;
+    if (job.cancelled) throw new Error('cancelled');
+
+    // 4) Transcribe window by window, progress by audio position.
+    const slices = planWhisperSlices(decoded.durationSec);
+    const cues = [];
+    for (let i = 0; i < slices.length; i++) {
+      if (job.cancelled) throw new Error('cancelled');
+      const slice = slices[i];
+      setWhisperProgress(28 + (slice.start / decoded.durationSec) * 70,
+        'Transcribing on this device — ' + fmtTime(slice.start) + ' of ' +
+        fmtTime(decoded.durationSec) + ' (' + (i + 1) + ' of ' + slices.length +
+        ' pieces). Keep PodRoost open.');
+      const from = Math.floor(slice.readFrom * 16000);
+      const to = Math.min(decoded.samples.length, Math.ceil(slice.end * 16000));
+      const windowAudio = new Float32Array(to - from);
+      for (let s = from; s < to; s++) windowAudio[s - from] = decoded.samples[s] / 32768;
+      const output = await transcriber(windowAudio, {
+        return_timestamps: true,
+        chunk_length_s: 30,
+        stride_length_s: 5,
+      });
+      const chunks = (output && output.chunks && output.chunks.length)
+        ? output.chunks
+        : (output && output.text
+          ? [{ timestamp: [slice.start - slice.readFrom, slice.end - slice.readFrom], text: output.text }]
+          : []);
+      cues.push(...whisperCuesFromChunks(chunks, slice.readFrom, slice.start));
+      // Let the UI breathe between windows.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    if (job.cancelled) throw new Error('cancelled');
+    if (!cues.length) {
+      throw new Error('Whisper finished but heard no speech it could ' +
+        'transcribe in this episode.');
+    }
+    cues.sort((a, b) => a.start - b.start);
+    const paragraphs = groupCues(cues);
+    const saved = cacheTranscript(ep,
+      { paragraphs, timed: true }, { source: 'whisper', model: modelKey });
+
+    endWhisperJob();
+    if (currentEpisode && currentEpisode.id === ep.id) {
+      transcriptState.episodeId = ep.id;
+      transcriptState.paragraphs = paragraphs;
+      transcriptState.timed = true;
+      transcriptState.source = 'whisper';
+      transcriptState.model = modelKey;
+      transcriptState.activeIndex = -1;
+      transcriptState.follow = true;
+      $('#transcript-follow').hidden = true;
+      setStatus($('#transcript-status'), whisperTranscriptLabel(modelKey) +
+        ' · tap a paragraph to jump there' +
+        (saved ? '' : ' · could not save (storage full), so it shows this visit only'));
+      renderTranscript();
+      showWhisperBox('made');
+      setStatus($('#player-status'),
+        'Transcript done ✓ Press play when you’re ready.');
+    }
+    refreshEpisodeLists();
+  } catch (e) {
+    const wasCancelled = job.cancelled || e.message === 'cancelled';
+    endWhisperJob();
+    if (!currentEpisode || currentEpisode.id !== ep.id) return;
+    if (wasCancelled) {
+      setStatus($('#player-status'), 'Transcription cancelled.');
+      // Back to whatever was there before: made transcript or the offer.
+      openTranscript();
+    } else {
+      const errorEl = $('#whisper-error');
+      errorEl.textContent = 'Transcription failed. ' + e.message;
+      errorEl.hidden = false;
+      showWhisperBox(transcriptState.source === 'whisper' &&
+        transcriptState.paragraphs.length ? 'made' : 'error');
+      errorEl.hidden = false; // showWhisperBox('made') hides it; keep visible
+      setStatus($('#player-status'), 'Transcription failed — see the transcript panel.', true);
+    }
+  }
+}
+
+function deleteMadeTranscript() {
+  const ep = currentEpisode;
+  if (!ep || whisperJob) return;
+  deleteCachedTranscript(ep);
+  transcriptState.paragraphs = [];
+  transcriptState.timed = false;
+  transcriptState.source = null;
+  transcriptState.model = null;
+  transcriptState.activeIndex = -1;
+  $('#transcript-body').innerHTML = '';
+  $('#transcript-follow').hidden = true;
+  setStatus($('#transcript-status'),
+    'This show doesn’t provide a transcript for this episode yet.');
+  updateTranscriptSearchUI();
+  showWhisperBox('ready');
+  refreshEpisodeLists();
+}
+
 async function generateNotes() {
   if (!currentEpisode) return;
   const ep = currentEpisode;
@@ -1302,6 +1872,16 @@ async function generateNotes() {
       text = result.paragraphs.map((p) => p.text).join(' ');
       if (text) sourceLabel = 'publisher transcript';
     } catch (e) { /* fall back to the description below */ }
+  }
+  if (!text && !ep.transcriptUrl) {
+    const made = cachedTranscript(ep);
+    if (made) {
+      text = made.paragraphs.map((p) => p.text).join(' ');
+      if (text) {
+        sourceLabel = 'transcript made on this device (Whisper ' +
+          (made.model || 'bigger') + ')';
+      }
+    }
   }
   if (!text) {
     text = stripHtml(ep.description || '');
@@ -1528,6 +2108,18 @@ function init() {
   });
   $('#transcript-search-prev').addEventListener('click', () => jumpToTranscriptMatch(-1));
   $('#transcript-search-next').addEventListener('click', () => jumpToTranscriptMatch(1));
+  // Whisper model-size picker (Ronald's choice, persisted) + job controls.
+  document.querySelectorAll('input[name="whisper-model"]').forEach((radio) => {
+    radio.checked = radio.value === state.whisperModel;
+    radio.addEventListener('change', () => {
+      state.whisperModel = normalizeWhisperModel(radio.value);
+      saveState();
+      refreshWhisperBadges();
+    });
+  });
+  $('#whisper-start').addEventListener('click', startWhisperTranscription);
+  $('#whisper-cancel').addEventListener('click', cancelWhisperJob);
+  $('#whisper-delete').addEventListener('click', deleteMadeTranscript);
   // Scrolling the transcript by hand pauses follow-along auto-scroll.
   $('#transcript-body').addEventListener('scroll', () => {
     if (transcriptState.programmaticScroll || !transcriptState.follow) return;
