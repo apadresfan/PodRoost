@@ -163,9 +163,28 @@
 
       <div class="player-actions">
         <button id="btn-notes" class="btn btn-primary" type="button">✨ AI Notes</button>
+        <button id="btn-transcript" class="btn" type="button" aria-expanded="false">Transcript</button>
         <button id="btn-mark-played" class="btn" type="button" aria-pressed="false">Mark listened</button>
         <button id="btn-queue-current" class="btn" type="button">+ Queue</button>
       </div>
+
+      <section id="transcript-panel" class="transcript-panel" hidden>
+        <div class="transcript-head">
+          <h3>Transcript</h3>
+          <button id="transcript-close" class="btn btn-ghost" type="button">Hide</button>
+        </div>
+        <div class="transcript-search">
+          <input id="transcript-search-input" type="search" inputmode="search" autocomplete="off"
+                 placeholder="Search this transcript" aria-label="Search this transcript">
+          <span id="transcript-search-count" class="transcript-search-count" role="status"></span>
+          <button id="transcript-search-prev" class="btn" type="button" aria-label="Previous match" hidden>&uarr;</button>
+          <button id="transcript-search-next" class="btn" type="button" aria-label="Next match" hidden>&darr;</button>
+        </div>
+        <p id="transcript-status" class="status" role="status"></p>
+        <button id="transcript-retry" class="btn" type="button" hidden>Try again</button>
+        <button id="transcript-follow" class="btn" type="button" hidden>Follow playback</button>
+        <div id="transcript-body" class="transcript-body" tabindex="0" aria-label="Episode transcript"></div>
+      </section>
 
       <section id="notes-panel" class="notes-panel" hidden>
         <h3>AI Notes</h3>

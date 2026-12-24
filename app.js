@@ -8,6 +8,8 @@ const $ = (sel) => document.querySelector(sel);
 
 const STORAGE_KEY = 'podroost.v1';
 const INSTALL_DISMISSED_KEY = 'podroost.installDismissed';
+const TRANSCRIPT_CACHE_KEY = 'podroost.transcripts.v1';
+const TRANSCRIPT_CACHE_MAX = 20; // episodes kept; oldest evicted first
 const SUGGESTIONS = ['Crime Junkie', 'The Daily', 'Hard Fork', 'Stuff You Should Know', 'Radiolab'];
 
 /* ---------------- State ---------------- */
@@ -44,6 +46,20 @@ let sleepTimerId = null;
 let sleepAtEpisodeEnd = false;
 let lastPositionSave = 0;
 let seeking = false;
+
+/* Publisher-transcript panel state for the episode in the player. */
+let transcriptState = {
+  episodeId: null,   // episode the loaded paragraphs belong to
+  paragraphs: [],    // [{start, end, text, speaker}] — start/end null when untimed
+  timed: false,
+  activeIndex: -1,   // paragraph matching the playhead
+  follow: true,      // auto-scroll with playback until the user scrolls manually
+  programmaticScroll: false,
+  query: '',
+  matches: [],       // paragraph indexes containing the search query
+  matchPos: -1,      // position within matches
+  loadingFor: null,  // episodeId a fetch is in flight for
+};
 
 function loadState() {
   try {
@@ -479,6 +495,9 @@ function episodeListItem(ep) {
     '</div>' +
     '<div class="item-actions">' +
       '<button class="btn" data-play="' + ep.id + '" aria-label="Play episode" title="Play">▶</button>' +
+      (ep.transcriptUrl
+        ? '<button class="btn btn-transcript-row" data-transcript="' + ep.id + '" title="Publisher transcript available">Transcript</button>'
+        : '') +
       '<button class="btn" data-queue="' + ep.id + '">+ Queue</button>' +
       '<button class="btn' + (state.played[ep.id] ? ' btn-listened' : '') +
         '" data-toggle-played="' + ep.id + '" aria-pressed="' + !!state.played[ep.id] + '"' +
@@ -498,6 +517,9 @@ function bindEpisodeButtons(container, episodes) {
     btn.addEventListener('click', () => {
       btn.textContent = addToQueue(byId[btn.dataset.queue]) ? 'Queued ✓' : 'In queue ✓';
     });
+  });
+  container.querySelectorAll('[data-transcript]').forEach((btn) => {
+    btn.addEventListener('click', () => openTranscriptForEpisode(byId[btn.dataset.transcript]));
   });
   container.querySelectorAll('[data-toggle-played]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -535,6 +557,9 @@ function renderQueue() {
       '</div>' +
       '<div class="item-actions">' +
         '<button class="btn" data-play="' + ep.id + '" aria-label="Play episode" title="Play">▶</button>' +
+        (ep.transcriptUrl
+          ? '<button class="btn btn-transcript-row" data-transcript="' + ep.id + '" title="Publisher transcript available">Transcript</button>'
+          : '') +
         '<button class="btn" data-remove-queue="' + ep.id + '">Remove</button>' +
       '</div>' +
     '</li>'
@@ -551,6 +576,9 @@ function renderQueue() {
   list.querySelectorAll('[data-remove-queue]').forEach((btn) => {
     btn.addEventListener('click', () => removeFromQueue(btn.dataset.removeQueue));
   });
+  list.querySelectorAll('[data-transcript]').forEach((btn) => {
+    btn.addEventListener('click', () => openTranscriptForEpisode(byId[btn.dataset.transcript]));
+  });
 }
 
 /* ---------------- Player ---------------- */
@@ -563,11 +591,13 @@ function savePosition() {
   saveState();
 }
 
-function playEpisode(episode, openSheet) {
+function playEpisode(episode, openSheet, autoplay) {
   if (!episode) return;
   savePosition();
+  const transcriptWasOpen = !$('#transcript-panel').hidden;
   currentEpisode = episode;
   $('#notes-panel').hidden = true;
+  resetTranscriptPanel();
   setStatus($('#player-status'), '');
 
   audio.src = episode.audioUrl;
@@ -589,7 +619,10 @@ function playEpisode(episode, openSheet) {
   $('#mini-player').hidden = false;
   if (openSheet) $('#player-sheet').hidden = false;
   updateMediaSession();
+  // An open transcript panel follows along to the new episode.
+  if (transcriptWasOpen) openTranscript();
 
+  if (autoplay === false) { updatePlayButtons(); return; }
   audio.play().catch(() => {
     setStatus($('#player-status'),
       'The audio could not be loaded. The publisher’s audio host may be unreachable from this browser.', true);
@@ -819,26 +852,435 @@ function buildNotes(text) {
   };
 }
 
-/* Turn a publisher transcript (JSON, VTT, SRT, or plain text) into plain text. */
-function transcriptToText(raw, type) {
+/* ---------------- Publisher transcripts ----------------
+   Feeds may carry a podcast:transcript file: JSON segments, WebVTT, SRT,
+   or plain text. Parse any of them into readable paragraphs; timed formats
+   keep timestamps so paragraphs can seek, highlight and auto-scroll. */
+
+function decodeEntities(s) {
+  return String(s || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"').replace(/&#0?39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (m, n) => String.fromCharCode(parseInt(n, 10)))
+    .replace(/&amp;/gi, '&');
+}
+
+/* Strip markup tags/entities from one cue and tidy whitespace. */
+function cleanCueText(s) {
+  return decodeEntities(String(s || '').replace(/<[^>]*>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([.,!?;:%”’)\]])/g, '$1')
+    .trim();
+}
+
+/* "01:02:03.456", "02:03,456" or "03.456" -> seconds (null if unparseable). */
+function parseTimestamp(value) {
+  if (typeof value === 'number' && isFinite(value)) {
+    // Some JSON transcripts stamp milliseconds; a start past 10 hours is ms.
+    return value > 36000 ? value / 1000 : value;
+  }
+  const m = String(value || '').trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?$/);
+  if (!m) {
+    const plain = parseFloat(value);
+    return isFinite(plain) ? plain : null;
+  }
+  return (parseInt(m[1] || '0', 10) * 3600) + (parseInt(m[2], 10) * 60) +
+    parseInt(m[3], 10) + (m[4] ? parseInt(m[4].padEnd(3, '0'), 10) / 1000 : 0);
+}
+
+function parseJsonCues(data) {
+  const segments = Array.isArray(data)
+    ? data
+    : (data.segments || data.captions || data.transcript || data.results || []);
+  if (!Array.isArray(segments)) return [];
+  const cues = [];
+  segments.forEach((seg) => {
+    if (typeof seg === 'string') {
+      const text = cleanCueText(seg);
+      if (text) cues.push({ start: null, end: null, text, speaker: '' });
+      return;
+    }
+    if (!seg || typeof seg !== 'object') return;
+    const text = cleanCueText(seg.body || seg.text || seg.caption || seg.content || '');
+    if (!text) return;
+    cues.push({
+      start: parseTimestamp(seg.startTime != null ? seg.startTime
+        : seg.start_time != null ? seg.start_time
+        : seg.start != null ? seg.start : seg.begin),
+      end: parseTimestamp(seg.endTime != null ? seg.endTime
+        : seg.end_time != null ? seg.end_time : seg.end),
+      text,
+      speaker: cleanCueText(seg.speaker || seg.speakerName || ''),
+    });
+  });
+  return cues;
+}
+
+/* WebVTT and SRT share the "start --> end" cue shape. */
+function parseTimedTextCues(raw) {
+  const cues = [];
+  String(raw || '').replace(/\r\n?/g, '\n').split(/\n\s*\n/).forEach((block) => {
+    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    const timingAt = lines.findIndex((l) => l.includes('-->'));
+    if (timingAt < 0) return;
+    const timing = lines[timingAt].match(/(\S+)\s*-->\s*(\S+)/);
+    if (!timing) return;
+    let text = lines.slice(timingAt + 1).join(' ');
+    let speaker = '';
+    const voice = text.match(/<v(?:\.[^>\s]+)?\s+([^>]+)>/i);
+    if (voice) speaker = cleanCueText(voice[1]);
+    text = cleanCueText(text);
+    if (!speaker) {
+      const named = text.match(/^([A-Z][A-Za-z0-9 .'-]{0,29}):\s+(.+)$/);
+      if (named && named[1] === named[1].toUpperCase()) {
+        speaker = named[1].trim();
+        text = named[2];
+      }
+    }
+    if (text) {
+      cues.push({
+        start: parseTimestamp(timing[1]),
+        end: parseTimestamp(timing[2]),
+        text,
+        speaker,
+      });
+    }
+  });
+  return cues;
+}
+
+/* Plain text: blank-line paragraphs, long blocks split at sentence ends. */
+function parsePlainParagraphs(raw) {
+  const blocks = String(raw || '').replace(/\r\n?/g, '\n')
+    .split(/\n\s*\n/)
+    .map((b) => cleanCueText(b))
+    .filter(Boolean);
+  const paragraphs = [];
+  blocks.forEach((block) => {
+    if (block.length <= 700) {
+      paragraphs.push({ start: null, end: null, text: block, speaker: '' });
+      return;
+    }
+    let current = '';
+    block.match(/[^.!?]+[.!?]+["'”’)]?\s*|[^.!?]+$/g).forEach((sentence) => {
+      if (current && (current.length + sentence.length) > 520) {
+        paragraphs.push({ start: null, end: null, text: current.trim(), speaker: '' });
+        current = '';
+      }
+      current += sentence;
+    });
+    if (current.trim()) {
+      paragraphs.push({ start: null, end: null, text: current.trim(), speaker: '' });
+    }
+  });
+  return paragraphs;
+}
+
+/* Group short cues into readable timed paragraphs: break on speaker change,
+   a long pause, ~50 seconds, or ~420 characters. */
+function groupCues(cues) {
+  const paragraphs = [];
+  let current = null;
+  cues.forEach((cue) => {
+    const startNew = !current ||
+      (cue.speaker && current.speaker && cue.speaker !== current.speaker) ||
+      (cue.start != null && current.end != null && cue.start - current.end > 8) ||
+      (cue.start != null && current.start != null && cue.start - current.start >= 50) ||
+      current.text.length >= 420;
+    if (startNew) {
+      current = {
+        start: cue.start, end: cue.end, text: cue.text, speaker: cue.speaker || '',
+      };
+      paragraphs.push(current);
+    } else {
+      current.text += ' ' + cue.text;
+      if (cue.end != null) current.end = cue.end;
+      if (!current.speaker && cue.speaker) current.speaker = cue.speaker;
+    }
+  });
+  return paragraphs;
+}
+
+/* Parse any publisher transcript into {paragraphs, timed}. */
+function parseTranscript(raw, type) {
   const text = String(raw || '').trim();
-  if (!text) return '';
+  if (!text) return { paragraphs: [], timed: false };
   if ((type && type.includes('json')) || text.startsWith('{') || text.startsWith('[')) {
     try {
-      const data = JSON.parse(text);
-      const segments = Array.isArray(data) ? data : (data.segments || data.captions || []);
-      const joined = segments.map((seg) =>
-        typeof seg === 'string' ? seg : (seg.body || seg.text || seg.caption || '')).join(' ');
-      if (joined.trim()) return stripHtml(joined);
+      const cues = parseJsonCues(JSON.parse(text));
+      if (cues.length) {
+        const timed = cues.some((c) => c.start != null);
+        return { paragraphs: timed ? groupCues(cues) : cues, timed };
+      }
     } catch (e) { /* fall through to text handling */ }
   }
-  // WebVTT / SRT: drop cue numbers, timestamps and headers.
-  const lines = text.split(/\r?\n/).filter((line) => {
-    const t = line.trim();
-    return t && t !== 'WEBVTT' && !/^\d+$/.test(t) && !/-->/.test(t) &&
-      !/^(NOTE|STYLE|REGION)\b/.test(t);
+  if (text.includes('-->')) {
+    const cues = parseTimedTextCues(text);
+    if (cues.length) return { paragraphs: groupCues(cues), timed: true };
+  }
+  return { paragraphs: parsePlainParagraphs(text), timed: false };
+}
+
+/* Plain-text view of a transcript, for AI Notes. */
+function transcriptToText(raw, type) {
+  return parseTranscript(raw, type).paragraphs.map((p) => p.text).join(' ');
+}
+
+/* Paragraph indexes containing the query (case-insensitive). */
+function findTranscriptMatches(paragraphs, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return [];
+  const matches = [];
+  paragraphs.forEach((p, i) => {
+    if ((p.speaker + ' ' + p.text).toLowerCase().includes(q)) matches.push(i);
   });
-  return stripHtml(lines.join(' '));
+  return matches;
+}
+
+/* Bounded per-episode transcript cache in localStorage (last 20 episodes),
+   so reopening a transcript is instant and works offline. */
+function loadTranscriptCache() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(TRANSCRIPT_CACHE_KEY) || 'null');
+    if (parsed && Array.isArray(parsed.order) && parsed.byId) return parsed;
+  } catch (e) { /* corrupt cache — start fresh */ }
+  return { order: [], byId: {} };
+}
+
+function cachedTranscript(episode) {
+  const entry = loadTranscriptCache().byId[episode.id];
+  if (entry && entry.url === episode.transcriptUrl &&
+      Array.isArray(entry.paragraphs) && entry.paragraphs.length) {
+    return { paragraphs: entry.paragraphs, timed: !!entry.timed, fromCache: true };
+  }
+  return null;
+}
+
+function cacheTranscript(episode, parsed) {
+  try {
+    const cache = loadTranscriptCache();
+    cache.byId[episode.id] = {
+      url: episode.transcriptUrl,
+      timed: parsed.timed,
+      paragraphs: parsed.paragraphs,
+      savedAt: Date.now(),
+    };
+    cache.order = cache.order.filter((id) => id !== episode.id);
+    cache.order.push(episode.id);
+    while (cache.order.length > TRANSCRIPT_CACHE_MAX) {
+      delete cache.byId[cache.order.shift()];
+    }
+    localStorage.setItem(TRANSCRIPT_CACHE_KEY, JSON.stringify(cache));
+  } catch (e) { /* storage full — transcript still shows this visit */ }
+}
+
+/* Fetch (or reuse the cached) publisher transcript for an episode. */
+async function fetchTranscript(episode, force) {
+  if (!force) {
+    const hit = cachedTranscript(episode);
+    if (hit) return hit;
+  }
+  const raw = await fetchTextChain(episode.transcriptUrl);
+  const parsed = parseTranscript(raw, episode.transcriptType);
+  if (!parsed.paragraphs.length) throw new Error('Transcript file was empty');
+  cacheTranscript(episode, parsed);
+  return { paragraphs: parsed.paragraphs, timed: parsed.timed, fromCache: false };
+}
+
+function resetTranscriptPanel() {
+  transcriptState = {
+    episodeId: null, paragraphs: [], timed: false, activeIndex: -1,
+    follow: true, programmaticScroll: false, query: '', matches: [],
+    matchPos: -1, loadingFor: null,
+  };
+  $('#transcript-panel').hidden = true;
+  $('#btn-transcript').setAttribute('aria-expanded', 'false');
+  $('#transcript-body').innerHTML = '';
+  $('#transcript-search-input').value = '';
+  setStatus($('#transcript-status'), '');
+  $('#transcript-retry').hidden = true;
+  $('#transcript-follow').hidden = true;
+  updateTranscriptSearchUI();
+}
+
+/* Episode-row Transcript button: load the episode (paused) and open its
+   transcript in the player. */
+function openTranscriptForEpisode(episode) {
+  if (!episode) return;
+  if (!currentEpisode || currentEpisode.id !== episode.id) {
+    playEpisode(episode, true, false);
+  } else {
+    $('#player-sheet').hidden = false;
+  }
+  openTranscript();
+}
+
+async function openTranscript(force) {
+  if (!currentEpisode) return;
+  const ep = currentEpisode;
+  const panel = $('#transcript-panel');
+  panel.hidden = false;
+  $('#btn-transcript').setAttribute('aria-expanded', 'true');
+  panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+  if (!ep.transcriptUrl) {
+    transcriptState.episodeId = ep.id;
+    transcriptState.paragraphs = [];
+    transcriptState.timed = false;
+    $('#transcript-body').innerHTML = '';
+    $('#transcript-retry').hidden = true;
+    $('#transcript-follow').hidden = true;
+    setStatus($('#transcript-status'),
+      'This show doesn’t provide a transcript for this episode yet.');
+    updateTranscriptSearchUI();
+    return;
+  }
+
+  if (!force && transcriptState.episodeId === ep.id && transcriptState.paragraphs.length) {
+    updateTranscriptHighlight(true);
+    return;
+  }
+  if (transcriptState.loadingFor === ep.id) return;
+
+  transcriptState.loadingFor = ep.id;
+  setStatus($('#transcript-status'), 'Loading transcript…');
+  $('#transcript-retry').hidden = true;
+  try {
+    const result = await fetchTranscript(ep, force);
+    if (!currentEpisode || currentEpisode.id !== ep.id) return; // moved on
+    transcriptState.episodeId = ep.id;
+    transcriptState.paragraphs = result.paragraphs;
+    transcriptState.timed = result.timed;
+    transcriptState.activeIndex = -1;
+    transcriptState.follow = true;
+    $('#transcript-follow').hidden = true;
+    setStatus($('#transcript-status'), result.timed
+      ? 'Publisher transcript · tap a paragraph to jump there'
+      : 'Publisher transcript · no timestamps, so no tap-to-jump');
+    renderTranscript();
+    updateTranscriptHighlight(true);
+  } catch (e) {
+    if (!currentEpisode || currentEpisode.id !== ep.id) return;
+    transcriptState.episodeId = ep.id;
+    transcriptState.paragraphs = [];
+    $('#transcript-body').innerHTML = '';
+    setStatus($('#transcript-status'),
+      'Could not load the transcript. The publisher’s transcript host may be unreachable from this browser. (' +
+      e.message + ')', true);
+    $('#transcript-retry').hidden = false;
+    updateTranscriptSearchUI();
+  } finally {
+    if (transcriptState.loadingFor === ep.id) transcriptState.loadingFor = null;
+  }
+}
+
+function closeTranscript() {
+  $('#transcript-panel').hidden = true;
+  $('#btn-transcript').setAttribute('aria-expanded', 'false');
+}
+
+/* Paragraph text with search matches marked. */
+function highlightedText(text, query) {
+  const q = String(query || '').trim();
+  if (!q) return esc(text);
+  const pattern = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+  return esc(text).replace(pattern, '<mark>$1</mark>');
+}
+
+function renderTranscript() {
+  const body = $('#transcript-body');
+  const query = transcriptState.query;
+  body.innerHTML = transcriptState.paragraphs.map((p, i) => {
+    const inner =
+      (p.start != null ? '<span class="transcript-time">' + fmtTime(p.start) + '</span>' : '') +
+      '<span class="transcript-text">' +
+        (p.speaker ? '<strong>' + esc(p.speaker) + ':</strong> ' : '') +
+        highlightedText(p.text, query) +
+      '</span>';
+    const classes = 'transcript-para' +
+      (i === transcriptState.activeIndex ? ' is-active' : '') +
+      (transcriptState.matches.includes(i) ? ' is-match' : '');
+    return p.start != null
+      ? '<button type="button" class="' + classes + '" data-transcript-para="' + i +
+        '" aria-label="Play from ' + fmtTime(p.start) + '">' + inner + '</button>'
+      : '<p class="' + classes + '" data-transcript-para="' + i + '">' + inner + '</p>';
+  }).join('');
+  body.querySelectorAll('[data-transcript-para]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const p = transcriptState.paragraphs[parseInt(el.dataset.transcriptPara, 10)];
+      if (!p || p.start == null) return;
+      transcriptState.follow = true;
+      $('#transcript-follow').hidden = true;
+      audio.currentTime = p.start;
+      savePosition();
+      updateSeekUI();
+      audio.play().catch(() => {
+        setStatus($('#player-status'), 'The audio could not be loaded from the publisher’s host.', true);
+      });
+      updateTranscriptHighlight(true);
+    });
+  });
+  updateTranscriptSearchUI();
+}
+
+function updateTranscriptSearchUI() {
+  const count = $('#transcript-search-count');
+  const hasQuery = !!transcriptState.query.trim();
+  const hasMatches = transcriptState.matches.length > 0;
+  count.textContent = !hasQuery ? ''
+    : hasMatches
+      ? transcriptState.matches.length + (transcriptState.matches.length === 1 ? ' match' : ' matches')
+      : 'No matches';
+  $('#transcript-search-prev').hidden = !hasMatches;
+  $('#transcript-search-next').hidden = !hasMatches;
+  $('#transcript-search-input').disabled = !transcriptState.paragraphs.length;
+}
+
+function scrollTranscriptTo(index) {
+  const body = $('#transcript-body');
+  const el = body.querySelector('[data-transcript-para="' + index + '"]');
+  if (!el) return;
+  transcriptState.programmaticScroll = true;
+  body.scrollTo({ top: Math.max(0, el.offsetTop - body.clientHeight / 3), behavior: 'smooth' });
+  setTimeout(() => { transcriptState.programmaticScroll = false; }, 450);
+}
+
+function jumpToTranscriptMatch(direction) {
+  if (!transcriptState.matches.length) return;
+  transcriptState.matchPos =
+    (transcriptState.matchPos + direction + transcriptState.matches.length) %
+    transcriptState.matches.length;
+  const index = transcriptState.matches[transcriptState.matchPos];
+  scrollTranscriptTo(index);
+  const el = $('#transcript-body').querySelector('[data-transcript-para="' + index + '"]');
+  if (el) {
+    el.classList.add('is-flash');
+    setTimeout(() => el.classList.remove('is-flash'), 900);
+  }
+}
+
+/* Highlight the paragraph under the playhead; auto-scroll only while
+   following (manual scrolling pauses follow until re-enabled). */
+function updateTranscriptHighlight(forceScroll) {
+  if ($('#transcript-panel').hidden || !transcriptState.timed ||
+      !currentEpisode || transcriptState.episodeId !== currentEpisode.id) return;
+  const t = audio.currentTime || 0;
+  let index = -1;
+  for (let i = 0; i < transcriptState.paragraphs.length; i++) {
+    if (transcriptState.paragraphs[i].start != null && transcriptState.paragraphs[i].start <= t) {
+      index = i;
+    } else if (transcriptState.paragraphs[i].start != null) {
+      break;
+    }
+  }
+  if (index === transcriptState.activeIndex && !forceScroll) return;
+  transcriptState.activeIndex = index;
+  $('#transcript-body').querySelectorAll('[data-transcript-para]').forEach((el) => {
+    el.classList.toggle('is-active',
+      parseInt(el.dataset.transcriptPara, 10) === index);
+  });
+  if (index >= 0 && transcriptState.follow) scrollTranscriptTo(index);
 }
 
 async function generateNotes() {
@@ -856,8 +1298,8 @@ async function generateNotes() {
   let sourceLabel = '';
   if (ep.transcriptUrl) {
     try {
-      const raw = await fetchTextChain(ep.transcriptUrl);
-      text = transcriptToText(raw, ep.transcriptType);
+      const result = await fetchTranscript(ep);
+      text = result.paragraphs.map((p) => p.text).join(' ');
       if (text) sourceLabel = 'publisher transcript';
     } catch (e) { /* fall back to the description below */ }
   }
@@ -1061,6 +1503,39 @@ function init() {
   $('#mini-expand').addEventListener('click', () => { $('#player-sheet').hidden = false; });
   $('#player-close').addEventListener('click', () => { $('#player-sheet').hidden = true; });
   $('#btn-notes').addEventListener('click', generateNotes);
+  $('#btn-transcript').addEventListener('click', () => {
+    if (!currentEpisode) {
+      setStatus($('#player-status'), 'Play an episode first, then open its transcript.');
+      return;
+    }
+    if ($('#transcript-panel').hidden) openTranscript();
+    else closeTranscript();
+  });
+  $('#transcript-close').addEventListener('click', closeTranscript);
+  $('#transcript-retry').addEventListener('click', () => openTranscript(true));
+  $('#transcript-follow').addEventListener('click', () => {
+    transcriptState.follow = true;
+    $('#transcript-follow').hidden = true;
+    updateTranscriptHighlight(true);
+  });
+  $('#transcript-search-input').addEventListener('input', (event) => {
+    transcriptState.query = event.target.value;
+    transcriptState.matches = findTranscriptMatches(
+      transcriptState.paragraphs, transcriptState.query);
+    transcriptState.matchPos = -1;
+    renderTranscript();
+    if (transcriptState.matches.length) jumpToTranscriptMatch(1);
+  });
+  $('#transcript-search-prev').addEventListener('click', () => jumpToTranscriptMatch(-1));
+  $('#transcript-search-next').addEventListener('click', () => jumpToTranscriptMatch(1));
+  // Scrolling the transcript by hand pauses follow-along auto-scroll.
+  $('#transcript-body').addEventListener('scroll', () => {
+    if (transcriptState.programmaticScroll || !transcriptState.follow) return;
+    transcriptState.follow = false;
+    if (transcriptState.timed && transcriptState.paragraphs.length) {
+      $('#transcript-follow').hidden = false;
+    }
+  }, { passive: true });
   $('#btn-mark-played').addEventListener('click', () => {
     const listened = toggleCurrentListened();
     if (listened === null) {
@@ -1103,6 +1578,7 @@ function init() {
   audio.addEventListener('pause', () => { updatePlayButtons(); savePosition(); });
   audio.addEventListener('timeupdate', () => {
     updateSeekUI();
+    updateTranscriptHighlight();
     const now = Date.now();
     if (now - lastPositionSave > 5000) { lastPositionSave = now; savePosition(); }
   });

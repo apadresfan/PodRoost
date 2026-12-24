@@ -27,6 +27,16 @@ accents, rotating light blue/yellow/green episode blocks).
   episodes with a toggle that shows how many are hidden.
 - **Lock-screen controls** — Media Session API metadata (album: PodRoost)
   with play/pause, skip and next handlers where the browser supports them.
+- **Publisher transcripts** — when a feed provides one
+  (`podcast:transcript`: JSON, WebVTT, SRT, or plain text), episodes get a
+  Transcript button in the player and on the episode row. Timed transcripts
+  show as readable paragraphs with timestamps: tap a paragraph to jump the
+  audio there, the current paragraph highlights and auto-scrolls during
+  playback (scrolling by hand pauses follow-along, with a Follow playback
+  button to resume), and a search box finds text with a match count and
+  jump-to-match. Plain-text transcripts show as paragraphs without
+  tap-to-jump; episodes without one say so plainly. Fetched transcripts
+  are cached on-device (last 20 episodes) so reopening is instant.
 - **AI Notes** — one tap builds a summary, key points, and people/places and
   topics mentioned, extracted on-device from the publisher transcript when
   the feed provides one (`podcast:transcript`), otherwise from the episode
@@ -60,7 +70,7 @@ offline shell.
 | --- | --- |
 | `index.html` | Page structure |
 | `styles.css` | Mobile-first Primary Blocks styling (classroom primary colors) |
-| `app.js` | Search, RSS parsing, player, queue, AI Notes |
+| `app.js` | Search, RSS parsing, player, queue, transcripts, AI Notes |
 | `manifest.webmanifest` | PWA manifest (name/short name: PodRoost) |
 | `sw.js` | Service worker — caches the app shell only |
 | `icon.svg` | App icon (Echo the Owl — red owl on a branch, Classroom Navy) |
