@@ -33,7 +33,10 @@ accents, rotating light blue/yellow/green episode blocks).
   description. The source is always labeled. No cloud AI, no API key.
 - **Installable PWA** — web app manifest, theme color, SVG icon, and a
   service worker that caches the app shell for offline opening. An
-  Add to Home Screen card explains the iPhone steps.
+  Add to Home Screen card explains the iPhone steps. Because iOS Safari
+  ignores SVG apple-touch-icons, `index.html` embeds a 180×180 PNG of the
+  icon as a base64 data URI for the home-screen icon (no binary file to
+  host); the manifest keeps the SVG icon.
 
 ## Run it locally
 
