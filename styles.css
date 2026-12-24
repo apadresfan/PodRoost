@@ -1,6 +1,7 @@
-/* PodRoost — Primary Blocks: a minimalist elementary-classroom scheme.
-   White background, black text, 2px black borders, rounded blocks, and
-   bold contrasting primary colors. One scheme, light only, everywhere. */
+/* PodRoost — Primary Blocks on Classroom Navy: a minimalist
+   elementary-classroom scheme. Deep navy background, cream text on the
+   navy, black text on the light blocks, 2px black borders, rounded
+   blocks, and bold contrasting primary colors. One scheme, everywhere. */
 :root {
   color-scheme: light;
   --red: #e53935;
@@ -15,6 +16,9 @@
   --block-pink: #ffcdd2;
   --ink: #111111;
   --paper: #ffffff;
+  --navy: #16213e;
+  --navy-2: #1f2d52;
+  --cream: #fff8e1;
   --radius: 16px;
   --tab-bar-height: 60px;
   --mini-height: 68px;
@@ -25,8 +29,8 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: var(--paper);
-  color: var(--ink);
+  background: var(--navy);
+  color: var(--cream);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   -webkit-text-size-adjust: 100%;
 }
@@ -35,7 +39,7 @@ body {
   padding-bottom: calc(var(--tab-bar-height) + var(--mini-height) + env(safe-area-inset-bottom, 0px) + 16px);
 }
 
-:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
 
 /* Header: solid red band, white text */
 .app-header {
@@ -77,6 +81,7 @@ main {
 /* Cards and empty states: light blocks, black borders */
 .card {
   background: var(--block-yellow);
+  color: var(--ink);
   border: 2px solid var(--ink);
   border-radius: var(--radius);
   padding: 16px;
@@ -97,6 +102,7 @@ main {
 
 .empty-state {
   background: var(--block-blue);
+  color: var(--ink);
   border: 2px solid var(--ink);
   border-radius: var(--radius);
   padding: 14px 16px;
@@ -133,6 +139,7 @@ main {
   gap: 14px;
   align-items: center;
   background: var(--block-blue);
+  color: var(--ink);
   border: 2px solid var(--ink);
   border-radius: var(--radius);
   padding: 12px;
@@ -230,7 +237,7 @@ main {
 .search-form .btn-primary { background: var(--red); }
 
 .status { min-height: 20px; margin: 8px 4px; font-size: 15px; font-weight: 600; }
-.status.error { color: var(--red); }
+.status.error { color: #ff8a80; }
 
 /* Show page */
 .show-header {
@@ -239,6 +246,7 @@ main {
   align-items: center;
   margin: 10px 0 4px;
   background: var(--block-yellow);
+  color: var(--ink);
   border: 2px solid var(--ink);
   border-radius: var(--radius);
   padding: 14px;
@@ -287,7 +295,7 @@ main {
   left: 0; right: 0; bottom: 0;
   height: calc(var(--tab-bar-height) + env(safe-area-inset-bottom, 0px));
   padding-bottom: env(safe-area-inset-bottom, 0px);
-  background: var(--paper);
+  background: var(--navy-2);
   border-top: 2px solid var(--ink);
   display: flex;
   z-index: 30;
@@ -374,8 +382,8 @@ main {
 .player-sheet {
   position: fixed;
   inset: 0;
-  background: var(--paper);
-  color: var(--ink);
+  background: var(--navy);
+  color: var(--cream);
   z-index: 40;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -536,6 +544,7 @@ main {
 .notes-source { font-size: 14px; font-weight: 800; margin: 0 0 10px; }
 
 .notes-block {
+  color: var(--ink);
   border: 2px solid var(--ink);
   border-radius: var(--radius);
   padding: 14px 16px;
@@ -566,6 +575,7 @@ main {
 
 .player-description div {
   background: var(--block-yellow);
+  color: var(--ink);
   border: 2px solid var(--ink);
   border-radius: var(--radius);
   padding: 14px 16px;

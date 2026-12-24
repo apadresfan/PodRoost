@@ -5,9 +5,11 @@
 PodRoost is a simple, installable podcast player that runs entirely in the
 browser. No build step, no dependencies, no account, no cloud AI.
 
-**Design: Primary Blocks** — a minimalist elementary-classroom scheme: white
-background, black text, 2px black borders, rounded blocks, and bold
-contrasting primary colors (red header, blue player bar, yellow and green
+**Design: Primary Blocks on Classroom Navy** — a minimalist
+elementary-classroom scheme: deep navy (#16213e) background, cream text on
+the navy, black text on the light blocks, 2px black borders, rounded
+blocks, and bold contrasting primary colors (red header, blue player bar,
+yellow and green
 accents, rotating light blue/yellow/green episode blocks).
 
 ## Features
