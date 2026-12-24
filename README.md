@@ -57,7 +57,7 @@ offline shell.
 | `app.js` | Search, RSS parsing, player, queue, AI Notes |
 | `manifest.webmanifest` | PWA manifest (name/short name: PodRoost) |
 | `sw.js` | Service worker — caches the app shell only |
-| `icon.svg` | App icon (barn owl on its roost) |
+| `icon.svg` | App icon (Echo the Owl — red owl on a branch, Classroom Navy) |
 
 ## Honest notes
 
